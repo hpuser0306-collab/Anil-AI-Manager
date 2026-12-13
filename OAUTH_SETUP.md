@@ -2,28 +2,28 @@
 
 ## YouTube upload setup
 
-1. Create a Google Cloud project.
-2. Enable YouTube Data API v3.
-3. Configure the OAuth consent screen. Add your Google account as a test user while testing.
-4. Create an Android OAuth client using package name: com.anil.aimanager
-5. Add the SHA-1 certificate fingerprint for the key that signs the installed app. In Android Studio, run Gradle task signingReport and copy the debug SHA-1 for testing.
-6. Install the app signed with that same key, press YouTube account Connect, and approve YouTube upload permission.
+1. Create a Google Cloud project and enable **YouTube Data API v3**.
+2. Configure the OAuth consent screen. While testing, add the Google account you will use as a test user.
+3. Download the latest `anil-ai-manager-debug` artifact from the GitHub Actions build.
+4. Extract `build-signing-fingerprint.txt` from that same artifact and copy its **SHA1** value.
+5. In Google Cloud, create an **Android OAuth client** with package name `com.anil.aimanager` and the SHA1 fingerprint from step 4.
+6. Install the APK from that same artifact. Open it, press **YouTube account Connect**, and approve YouTube upload permission.
 
-The app requests a short-lived access token for an upload. Do not share passwords, verification codes, OAuth tokens, or API keys.
+Important: the debug signing certificate can change on a later CI build. When installing a newer APK, use the fingerprint bundled with that exact build to update the Android OAuth client if needed. Never share passwords, verification codes, OAuth tokens, or private signing keys.
 
 ## Gemini AI SEO setup (optional)
 
 1. Create a Gemini API key in Google AI Studio.
 2. Enter it in the app's Gemini API Key field.
-3. Press AUTO PREPARE. The app discovers a model available to that key and requests a title, description, and tags.
+3. Press **AUTO PREPARE**. The app discovers a model available to that key and requests a title, description, and tags.
 4. Without a key, the app still creates template-based SEO locally.
 
 The API key is used on the phone for the request and is not committed to this repository. Treat it as a secret.
 
-## Current app features
+## Implemented app features
 
 - Selects one video using Android's document picker.
-- Generates a 1280x720 thumbnail from a video frame and adds topic text.
+- Generates a 1280×720 thumbnail from a video frame and adds topic text.
 - Produces AI SEO using Gemini when configured, or offline template SEO.
 - Trims a clip to a user-entered start/end time using AndroidX Media3 Transformer.
 - Uploads the selected or trimmed video to YouTube with title, description, tags, and privacy setting.
