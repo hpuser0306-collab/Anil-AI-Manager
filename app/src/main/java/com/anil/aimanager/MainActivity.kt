@@ -541,7 +541,14 @@ class MainActivity : ComponentActivity() {
                 }
                 status("Upload সফল! Video ID: $videoId.$thumbnailStatus")
             } catch (e: UserRecoverableAuthException) {
-                runOnUiThread { startActivityForResult(e.intent, REQUEST_AUTH_RESOLUTION) }
+                runOnUiThread {
+                    val permissionIntent = e.intent
+                    if (permissionIntent != null) {
+                        startActivityForResult(permissionIntent, REQUEST_AUTH_RESOLUTION)
+                    } else {
+                        status("Google permission পাওয়া যায়নি; YouTube account আবার Connect করুন।")
+                    }
+                }
                 status("Google permission অনুমোদন করুন, তারপর Upload চাপুন।")
             } catch (e: Exception) {
                 status("Upload হয়নি: ${e.message ?: "আবার চেষ্টা করুন"}")
