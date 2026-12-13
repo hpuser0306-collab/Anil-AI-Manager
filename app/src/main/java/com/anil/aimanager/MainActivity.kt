@@ -440,7 +440,7 @@ class MainActivity : ComponentActivity() {
                         append("  •  ").append(facts.width).append("×").append(facts.height)
                         append("\nSource duration: ").append(durationSeconds).append(" sec")
                         append("\nAI-selected edit: ").append(startSec).append("–").append(endSec).append(" sec")
-                        append("\nScene summary: ").append(plan.optString("summary", "Sampled video frames analyzed."))
+                        append("\nScene summary: ").append(plan.optString("summary", "Full video and audio analyzed."))
                         append("\nAI analyzed the full uploaded video and available audio; multi-track montage is still a future upgrade.")
                     }
                     status("AI edit plan তৈরি। এখন MP4 export হচ্ছে...")
@@ -644,9 +644,11 @@ class MainActivity : ComponentActivity() {
             val name = model.optString("name")
             if (supports && name.startsWith("models/")) candidates.add(name)
         }
-        val model = candidates.firstOrNull { it.contains("flash", true) }
-            ?: candidates.firstOrNull()
-            ?: throw IllegalStateException("এই API key-তে generateContent model নেই")
+        val videoModels = candidates.filter {
+            it.contains("gemini-3", true) || it.contains("gemini-2.5", true)
+        }
+        val model = videoModels.firstOrNull { it.contains("flash", true) }
+            ?: throw IllegalStateException("এই API key-তে video-understanding supported Gemini 2.5/3 Flash model নেই")
 
         val prompt = """
             You are the visual editor and YouTube metadata strategist for Anil Roy 0.2.
