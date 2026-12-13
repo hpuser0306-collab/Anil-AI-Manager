@@ -253,11 +253,30 @@ class MainActivity : ComponentActivity() {
 
     private fun makeSpinner(options: List<String>, selected: Int = 0): Spinner =
         Spinner(this).apply {
-            adapter = ArrayAdapter(
+            val spinnerAdapter = object : ArrayAdapter<String>(
                 this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
+                android.R.layout.simple_spinner_item,
                 options
-            )
+            ) {
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                    return (super.getView(position, convertView, parent) as TextView).apply {
+                        setTextColor(Color.WHITE)
+                        textSize = 15f
+                    }
+                }
+
+                override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
+                    return (super.getDropDownView(position, convertView, parent) as TextView).apply {
+                        setTextColor(Color.WHITE)
+                        setBackgroundColor(Color.rgb(24, 31, 46))
+                        textSize = 15f
+                        setPadding(18, 16, 18, 16)
+                    }
+                }
+            }
+            spinnerAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            adapter = spinnerAdapter
+            setBackgroundColor(Color.rgb(35, 43, 59))
             setSelection(selected)
         }
 
