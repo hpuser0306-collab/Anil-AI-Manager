@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
+        private const val YOUTUBE_READ_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
         private const val REQUEST_AUTH_RESOLUTION = 701
     }
 
@@ -102,6 +103,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var frameRateSpinner: Spinner
     private lateinit var privacySpinner: Spinner
     private lateinit var youtubeAccountText: TextView
+    private lateinit var channelDashboardText: TextView
 
     private val videoPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -324,6 +326,11 @@ class MainActivity : ComponentActivity() {
         page.addView(button("৩. YouTube account Connect", Color.rgb(180, 85, 35)) {
             connectYouTube()
         })
+        page.addView(button("Channel Dashboard + Latest Videos", Color.rgb(45, 105, 135)) {
+            loadYouTubeDashboard()
+        })
+        channelDashboardText = label("Channel dashboard এখনো load করা হয়নি।", 13f, Color.LTGRAY)
+        page.addView(channelDashboardText)
         page.addView(button("৪. YouTube-এ Upload", Color.rgb(205, 45, 65)) {
             uploadToYouTube()
         })
@@ -744,9 +751,105 @@ class MainActivity : ComponentActivity() {
     private fun connectYouTube() {
         val options = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
             .requestEmail()
-            .requestScopes(Scope(YOUTUBE_SCOPE))
+            .requestScopes(Scope(YOUTUBE_SCOPE), Scope(YOUTUBE_READ_SCOPE))
             .build()
         signInLauncher.launch(GoogleSignIn.getClient(this, options).signInIntent)
+    }
+
+    private fun loadYouTubeDashboard() {
+        val account = signedInAccount ?: GoogleSignIn.getLastSignedInAccount(this)
+        if (account?.account == null) {
+            status("আগে YouTube account Connect করুন।")
+            return
+        }
+        status("YouTube Channel Dashboard load হচ্ছে...")
+        worker.execute {
+            try {
+                @Suppress("DEPRECATION")
+                val token = GoogleAuthUtil.getToken(
+                    this,
+                    account.account!!,
+                    "oauth2:$YOUTUBE_SCOPE $YOUTUBE_READ_SCOPE"
+                )
+                val channelJson = requestYouTubeJson(
+                    "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,contentDetails&mine=true",
+                    token
+                )
+                val channelItems = channelJson.optJSONArray("items")
+                    ?: throw IllegalStateException("YouTube channel পাওয়া যায়নি।")
+                if (channelItems.length() == 0) {
+                    throw IllegalStateException("এই Google account-এ YouTube channel পাওয়া যায়নি।")
+                }
+                val channel = channelItems.getJSONObject(0)
+                val snippet = channel.optJSONObject("snippet") ?: JSONObject()
+                val stats = channel.optJSONObject("statistics") ?: JSONObject()
+                val content = channel.optJSONObject("contentDetails") ?: JSONObject()
+                val related = content.optJSONObject("relatedPlaylists") ?: JSONObject()
+                val uploadsPlaylist = related.optString("uploads")
+
+                val dashboard = StringBuilder()
+                    .append("Channel: ").append(snippet.optString("title", "YouTube Channel"))
+                    .append("\nSubscribers: ").append(stats.optString("subscriberCount", "Hidden"))
+                    .append("\nTotal views: ").append(stats.optString("viewCount", "—"))
+                    .append("\nUploaded videos: ").append(stats.optString("videoCount", "—"))
+                    .append("\n\nসর্বশেষ ৫টি ভিডিও:\n")
+
+                if (uploadsPlaylist.isNotBlank()) {
+                    val playlistUrl = "https://www.googleapis.com/youtube/v3/playlistItems" +
+                        "?part=snippet&playlistId=" +
+                        URLEncoder.encode(uploadsPlaylist, "UTF-8") +
+                        "&maxResults=5"
+                    val playlistJson = requestYouTubeJson(playlistUrl, token)
+                    val videos = playlistJson.optJSONArray("items") ?: JSONArray()
+                    if (videos.length() == 0) {
+                        dashboard.append("কোনো upload পাওয়া যায়নি।")
+                    } else {
+                        for (i in 0 until videos.length()) {
+                            val videoSnippet = videos.getJSONObject(i).optJSONObject("snippet") ?: JSONObject()
+                            val title = videoSnippet.optString("title", "Untitled video")
+                            val videoId = videoSnippet.optJSONObject("resourceId")
+                                ?.optString("videoId").orEmpty()
+                            dashboard.append(i + 1).append(". ").append(title)
+                            if (videoId.isNotBlank()) dashboard.append("\n   ID: ").append(videoId)
+                            dashboard.append("\n")
+                        }
+                    }
+                } else {
+                    dashboard.append("Uploads playlist পাওয়া যায়নি।")
+                }
+
+                runOnUiThread {
+                    channelDashboardText.text = dashboard.toString()
+                    status("Channel dashboard update হয়েছে।")
+                }
+            } catch (e: UserRecoverableAuthException) {
+                runOnUiThread {
+                    val intent = e.intent
+                    if (intent != null) startActivityForResult(intent, REQUEST_AUTH_RESOLUTION)
+                    status("YouTube Read-only permission অনুমোদন করুন, তারপর Dashboard চাপুন।")
+                }
+            } catch (e: Exception) {
+                status("Dashboard load হয়নি: ${e.message ?: "আবার account Connect করুন"}")
+            }
+        }
+    }
+
+    private fun requestYouTubeJson(url: String, token: String): JSONObject {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 20000
+            readTimeout = 25000
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Accept", "application/json")
+        }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        connection.disconnect()
+        if (code !in 200..299) {
+            throw IllegalStateException("YouTube API error HTTP $code: ${body.take(240)}")
+        }
+        return JSONObject(body)
     }
 
     private fun uploadToYouTube() {
