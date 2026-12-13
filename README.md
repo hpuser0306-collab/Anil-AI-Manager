@@ -1,37 +1,34 @@
-# Anil AI Manager PRO
+# Anil AI Studio PRO
 
 Native Android app (Kotlin), package: `com.anil.aimanager`.
 
-## Current features
+## Current AI workflow (v0.4.0)
 
-- Video preview with playback and seek controls.
-- Single-clip trim, crop presets (original, YouTube 16:9, Shorts 9:16, square), rotation, watermark, and mute-original-audio option.
-- Playback speed presets from 0.5× to 2×.
-- Brightness and contrast controls.
-- Output frame-rate maximum: source, 30 FPS, or 60 FPS.
-- Edited MP4 export to the phone's Movies/Anil AI Manager folder.
-- 1280×720 thumbnail generation from a video frame.
-- Gemini-powered or offline template YouTube title, description, and tags.
-- YouTube upload with title, description, tags, privacy setting, and optional custom thumbnail.
-- Read-only channel dashboard with channel statistics and the latest five uploads.
+1. Select one source video.
+2. Read source duration and frame dimensions.
+3. Extract five timestamped sample frames and submit them to Gemini vision.
+4. Classify as YouTube Shorts when the source is portrait/square and no longer than 180 seconds; otherwise use long-form.
+5. Generate an edit plan: suggested in/out points, one short on-screen hook, conservative brightness/contrast/speed values, title, description and tags.
+6. Render a single edited MP4 with the app's Media3 Transformer.
+7. Review the generated metadata, connect YouTube, choose privacy, then explicitly press Upload.
 
-## AI SEO
+The manual render controls are hidden from the main workflow. The AI chooses the internal settings.
 
-Gemini uses the supplied topic and filename to prepare metadata. It does not yet watch or understand the full video/audio for content-specific editing. Without a Gemini key, local template SEO is available.
+## Important technical limits
+
+- Gemini sees five sampled still frames, not every frame, and this build does not transcribe or analyze the video's audio. Descriptions must be checked for accuracy.
+- This is automated single-clip editing, not yet a full desktop-class multi-track NLE. Multi-scene montage, scene-by-scene pacing, motion tracking, keyframes, animated captions, audio mixing, stabilization, chroma key and advanced color grading are not implemented.
+- Shorts classification uses source aspect ratio and the 180-second duration limit. Preserve source framing; no automatic subject-aware reframing is implemented yet.
+- YouTube SEO improves relevance and metadata quality but cannot guarantee global rankings, views or virality.
+- Upload happens only after the user presses Upload. Privacy defaults to Private; Public must be selected deliberately.
+- A Gemini API key and internet connection are required for visual analysis. Gemini usage may be subject to quotas or charges.
+- YouTube upload requires Google OAuth setup and the YouTube Data API. API quotas apply.
+- CI build success verifies compilation and APK packaging, not real-device QA or actual media output on every phone.
 
 ## Build
 
-GitHub Actions builds a debug APK and packages its signing fingerprint. Download the latest successful artifact from Actions. Install the APK and use the matching SHA1 fingerprint included in that same artifact for the Android OAuth client.
+GitHub Actions builds the debug APK and includes its signing fingerprint. Use the fingerprint from the same build for the Android OAuth client.
 
 ## Setup
 
-See [OAUTH_SETUP.md](OAUTH_SETUP.md) for Google YouTube API/OAuth and optional Gemini key configuration.
-
-## Current limitations
-
-- This is a single-clip editor foundation, not yet a full multi-track professional timeline.
-- Split/merge across clips, transitions, keyframes, animated captions, background-music mixing, chroma key, stabilization, advanced color grading, and AI scene detection/automatic montage are not implemented.
-- The channel dashboard is read-only; editing existing video metadata, comments, scheduling, playlists, and deeper analytics are not implemented yet.
-- Upload runs inside the app process; force-stopping the app can interrupt it.
-- Google API quotas and Gemini usage are not guaranteed to be unlimited or free.
-- CI build success verifies compilation and APK packaging, not full on-device QA.
+See [OAUTH_SETUP.md](OAUTH_SETUP.md) for YouTube API/OAuth and Gemini configuration.
