@@ -17,7 +17,6 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.text.InputType
-import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -231,7 +230,7 @@ class MainActivity : ComponentActivity() {
         page.addView(gap(8))
         page.addView(statusText)
         page.addView(label(
-            "Scene-based AI analysis-এর জন্য Gemini API key ও internet লাগবে। Upload আপনার অনুমোদনের পর হবে; Public নিজে নির্বাচন না করলে ভিডিও Private থাকবে।",
+            "সম্পূর্ণ ভিডিও ও audio Gemini-তে analysis-এর জন্য পাঠানো হবে; analysis শেষে cloud copy delete হবে। Upload আপনার অনুমোদনের পর হবে; Public নিজে নির্বাচন না করলে ভিডিও Private থাকবে।",
             12f, Color.LTGRAY
         ))
 
@@ -361,6 +360,12 @@ class MainActivity : ComponentActivity() {
         val height: Int
     )
 
+    private data class GeminiVideoFile(
+        val name: String,
+        val uri: String,
+        val mimeType: String
+    )
+
     private fun runAiAutoEdit() {
         val uri = selectedVideo
         if (uri == null) {
@@ -381,9 +386,17 @@ class MainActivity : ComponentActivity() {
             try {
                 val facts = inspectVideo(uri)
                 val durationSeconds = (facts.durationMs / 1000L).coerceAtLeast(1L)
-                val frames = sampleVideoFrames(uri, facts.durationMs)
-                if (frames.isEmpty()) throw IllegalStateException("ভিডিও থেকে sample frame পড়া যায়নি।")
-                val plan = generateGeminiAutoEditPlan(key, topic, displayName(uri), facts, frames)
+                status("সম্পূর্ণ ভিডিও Gemini-তে upload হচ্ছে...")
+                val uploadedFile = uploadVideoToGemini(key, uri, displayName(uri))
+                val plan = try {
+                    status("Gemini পুরো ভিডিওর scene ও audio বিশ্লেষণ করছে...")
+                    generateGeminiAutoEditPlan(
+                        key, topic, displayName(uri), facts,
+                        uploadedFile.uri, uploadedFile.mimeType
+                    )
+                } finally {
+                    deleteGeminiVideoFile(key, uploadedFile.name)
+                }
                 val shorts = facts.height >= facts.width && facts.durationMs <= 180_000L
                 val startSec = plan.optDouble("start_sec", 0.0)
                     .toLong().coerceIn(0L, (durationSeconds - 1L).coerceAtLeast(0L))
@@ -428,7 +441,7 @@ class MainActivity : ComponentActivity() {
                         append("\nSource duration: ").append(durationSeconds).append(" sec")
                         append("\nAI-selected edit: ").append(startSec).append("–").append(endSec).append(" sec")
                         append("\nScene summary: ").append(plan.optString("summary", "Sampled video frames analyzed."))
-                        append("\nNote: This build analyzes sampled frames; full audio transcription and multi-track montage are not included yet.")
+                        append("\nAI analyzed the full uploaded video and available audio; multi-track montage is still a future upgrade.")
                     }
                     status("AI edit plan তৈরি। এখন MP4 export হচ্ছে...")
                     autoEditButton.isEnabled = true
@@ -460,36 +473,142 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun sampleVideoFrames(uri: Uri, durationMs: Long): List<Pair<Long, String>> {
-        val retriever = MediaMetadataRetriever()
-        val result = mutableListOf<Pair<Long, String>>()
-        try {
-            retriever.setDataSource(this, uri)
-            val count = 5
-            for (i in 0 until count) {
-                val timeMs = (durationMs * (i + 1L)) / (count + 1L)
-                val frame = retriever.getFrameAtTime(
-                    timeMs * 1000L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                ) ?: continue
-                val maxSide = 640
-                val scale = minOf(1f, maxSide.toFloat() / maxOf(frame.width, frame.height))
-                val scaled = if (scale < 1f) Bitmap.createScaledBitmap(
-                    frame,
-                    (frame.width * scale).toInt().coerceAtLeast(1),
-                    (frame.height * scale).toInt().coerceAtLeast(1),
-                    true
-                ) else frame
-                val bytes = java.io.ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, 68, bytes)
-                result.add(Pair(timeMs / 1000L, Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)))
-                if (scaled !== frame) scaled.recycle()
-                frame.recycle()
-            }
-        } finally {
-            retriever.release()
+    private fun uploadVideoToGemini(apiKey: String, uri: Uri, displayName: String): GeminiVideoFile {
+        val size = contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+            if (afd.length > 0L) afd.length else afd.parcelFileDescriptor.statSize
+        } ?: -1L
+        if (size <= 0L) throw IllegalStateException("ভিডিওর file size পাওয়া যায়নি।")
+        val mimeType = contentResolver.getType(uri) ?: "video/mp4"
+        val key = URLEncoder.encode(apiKey, "UTF-8")
+
+        val startUrl = URL("https://generativelanguage.googleapis.com/upload/v1beta/files?key=$key")
+        val start = (startUrl.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 30000
+            readTimeout = 30000
+            setRequestProperty("X-Goog-Upload-Protocol", "resumable")
+            setRequestProperty("X-Goog-Upload-Command", "start")
+            setRequestProperty("X-Goog-Upload-Header-Content-Length", size.toString())
+            setRequestProperty("X-Goog-Upload-Header-Content-Type", mimeType)
+            setRequestProperty("Content-Type", "application/json")
         }
-        return result
+        val metadata = JSONObject().put(
+            "file",
+            JSONObject().put("display_name", displayName.take(100))
+        )
+        start.outputStream.use { it.write(metadata.toString().toByteArray(Charsets.UTF_8)) }
+        val startCode = start.responseCode
+        val uploadUrl = start.getHeaderField("X-Goog-Upload-URL")
+        val startError = if (startCode !in 200..299) {
+            start.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $startCode"
+        } else ""
+        start.disconnect()
+        if (startCode !in 200..299 || uploadUrl.isNullOrBlank()) {
+            throw IllegalStateException("Gemini upload session তৈরি হয়নি: $startError")
+        }
+
+        val upload = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 60000
+            readTimeout = 0
+            setFixedLengthStreamingMode(size)
+            setRequestProperty("Content-Type", mimeType)
+            setRequestProperty("X-Goog-Upload-Offset", "0")
+            setRequestProperty("X-Goog-Upload-Command", "upload, finalize")
+        }
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("ভিডিও ফাইল পড়া যাচ্ছে না।")
+        var sent = 0L
+        var lastPercent = -1
+        input.use { source ->
+            upload.outputStream.use { sink ->
+                val buffer = ByteArray(1024 * 1024)
+                while (true) {
+                    val count = source.read(buffer)
+                    if (count < 0) break
+                    sink.write(buffer, 0, count)
+                    sent += count
+                    val percent = ((sent * 100L) / size).toInt()
+                    if (percent >= lastPercent + 10 || percent == 100) {
+                        lastPercent = percent
+                        status("Gemini video upload: $percent%")
+                    }
+                }
+            }
+        }
+        val uploadCode = upload.responseCode
+        val uploadBody = (if (uploadCode in 200..299) upload.inputStream else upload.errorStream)
+            ?.bufferedReader()?.use { it.readText() } ?: ""
+        upload.disconnect()
+        if (uploadCode !in 200..299) {
+            throw IllegalStateException("Gemini video upload error HTTP $uploadCode: ${uploadBody.take(180)}")
+        }
+        val fileObject = JSONObject(uploadBody).optJSONObject("file")
+            ?: throw IllegalStateException("Gemini upload response-এ file পাওয়া যায়নি।")
+        val fileName = fileObject.optString("name")
+        val fileUri = fileObject.optString("uri")
+        if (fileName.isBlank() || fileUri.isBlank()) {
+            throw IllegalStateException("Gemini file reference পাওয়া যায়নি।")
+        }
+
+        var state = fileObject.optString("state")
+        var currentFile = fileObject
+        var attempts = 0
+        while (state.isNotBlank() && state != "ACTIVE" && state != "FAILED" && attempts < 60) {
+            status("Gemini video processing হচ্ছে...")
+            Thread.sleep(3000L)
+            currentFile = getGeminiVideoFile(apiKey, fileName)
+            state = currentFile.optString("state")
+            attempts++
+        }
+        if (state != "ACTIVE") {
+            deleteGeminiVideoFile(apiKey, fileName)
+            throw IllegalStateException(
+                if (state == "FAILED") "Gemini ভিডিও process করতে পারেনি।"
+                else "Gemini video processing timeout হয়েছে।"
+            )
+        }
+        return GeminiVideoFile(
+            fileName,
+            currentFile.optString("uri", fileUri),
+            currentFile.optString("mimeType", mimeType)
+        )
+    }
+
+    private fun getGeminiVideoFile(apiKey: String, fileName: String): JSONObject {
+        val key = URLEncoder.encode(apiKey, "UTF-8")
+        val safeName = fileName.split("/").last()
+        val connection = (URL("https://generativelanguage.googleapis.com/v1beta/files/$safeName?key=$key")
+            .openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 20000
+            readTimeout = 20000
+        }
+        val code = connection.responseCode
+        val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() } ?: ""
+        connection.disconnect()
+        if (code !in 200..299) throw IllegalStateException("Gemini file status error HTTP $code")
+        return JSONObject(body)
+    }
+
+    private fun deleteGeminiVideoFile(apiKey: String, fileName: String) {
+        try {
+            val key = URLEncoder.encode(apiKey, "UTF-8")
+            val safeName = fileName.split("/").last()
+            val connection = (URL("https://generativelanguage.googleapis.com/v1beta/files/$safeName?key=$key")
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "DELETE"
+                connectTimeout = 15000
+                readTimeout = 15000
+            }
+            connection.responseCode
+            connection.disconnect()
+        } catch (_: Exception) {
+            // File API expires uploaded files automatically; keep deletion best-effort.
+        }
     }
 
     private fun generateGeminiAutoEditPlan(
@@ -497,7 +616,8 @@ class MainActivity : ComponentActivity() {
         topic: String,
         fileName: String,
         facts: VideoFacts,
-        frames: List<Pair<Long, String>>
+        videoFileUri: String,
+        videoMimeType: String
     ): JSONObject {
         val key = URLEncoder.encode(apiKey, "UTF-8")
         val listUrl = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$key")
@@ -530,13 +650,12 @@ class MainActivity : ComponentActivity() {
 
         val prompt = """
             You are the visual editor and YouTube metadata strategist for Anil Roy 0.2.
-            Analyze the attached timestamped sample frames from the ACTUAL uploaded video.
+            Analyze the COMPLETE uploaded video, including visual scenes, spoken words, original audio and timing.
             Video filename: $fileName
             Creator context: $topic
             Duration seconds: ${facts.durationMs / 1000L}
             Resolution: ${facts.width}x${facts.height}
-            The images are sampled across the timeline. You have NOT received an audio transcript.
-            Do not invent dialogue, events, game outcomes, people, sponsors, or claims not visible.
+            Use actual speech and audio where available. Do not invent dialogue, events, game outcomes, people, sponsors, or claims.
             Choose a continuous segment that best represents the visible subject. If uncertain, use the full duration.
             Return only valid JSON with these fields:
             summary (one concise factual sentence about visible content),
@@ -551,16 +670,14 @@ class MainActivity : ComponentActivity() {
             Do not guarantee ranking, virality, views, or subscribers. Prioritize relevance, clarity and viewer intent.
             Do not use misleading clickbait.
         """.trimIndent()
-        val parts = JSONArray().put(JSONObject().put("text", prompt))
-        frames.forEach { frame ->
-            parts.put(JSONObject().put("text", "Video frame at ${frame.first} seconds"))
-            parts.put(
+        val parts = JSONArray()
+            .put(
                 JSONObject().put(
-                    "inline_data",
-                    JSONObject().put("mime_type", "image/jpeg").put("data", frame.second)
+                    "fileData",
+                    JSONObject().put("mimeType", videoMimeType).put("fileUri", videoFileUri)
                 )
             )
-        }
+            .put(JSONObject().put("text", prompt))
         val requestBody = JSONObject()
             .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
             .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
