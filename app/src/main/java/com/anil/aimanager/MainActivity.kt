@@ -17,6 +17,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.text.InputType
+import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -106,6 +107,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var privacySpinner: Spinner
     private lateinit var youtubeAccountText: TextView
     private lateinit var channelDashboardText: TextView
+    private lateinit var autoEditButton: Button
+    private lateinit var uploadButton: Button
+    private lateinit var workflowSummary: TextView
+    private lateinit var metadataPanel: LinearLayout
+    private var isShortsOutput: Boolean = false
 
     private val videoPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -113,6 +119,10 @@ class MainActivity : ComponentActivity() {
         if (uri != null) {
             selectedVideo = uri
             trimmedVideo = null
+            exportedVideoUri = null
+            isShortsOutput = false
+            if (::uploadButton.isInitialized) uploadButton.visibility = View.GONE
+            if (::metadataPanel.isInitialized) metadataPanel.visibility = View.GONE
             try {
                 contentResolver.takePersistableUriPermission(
                     uri,
@@ -121,7 +131,7 @@ class MainActivity : ComponentActivity() {
             } catch (_: Exception) { }
             selectedText.text = "নির্বাচিত: ${displayName(uri)}"
             setupVideoPreview(uri)
-            status("ভিডিও নেওয়া হয়েছে। Preview দেখে Trim/Export সেট করুন।")
+            status("ভিডিও নেওয়া হয়েছে। AI AUTO EDIT চাপুন।")
         }
     }
 
@@ -151,15 +161,13 @@ class MainActivity : ComponentActivity() {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(20, 24, 20, 28)
-            setBackgroundColor(Color.rgb(12, 17, 29))
+            setBackgroundColor(Color.rgb(10, 15, 27))
         }
         val scroll = ScrollView(this).apply { addView(page) }
-
-        page.addView(label("ANIL AI MANAGER PRO", 25f, Color.WHITE, true))
-        page.addView(label("ভিডিও → Thumbnail → SEO → YouTube", 14f, Color.LTGRAY))
-        page.addView(gap(16))
-
-        page.addView(button("১. ফোন থেকে ভিডিও নির্বাচন", Color.rgb(35, 105, 210)) {
+        page.addView(label("ANIL AI STUDIO PRO", 26f, Color.WHITE, true))
+        page.addView(label("ভিডিও দিন। AI বিশ্লেষণ করে Edit Plan, SEO ও Export করবে।", 15f, Color.LTGRAY))
+        page.addView(gap(10))
+        page.addView(button("১. ভিডিও নির্বাচন করুন", Color.rgb(35, 105, 210)) {
             videoPicker.launch(arrayOf("video/*"))
         })
         selectedText = label("এখনো ভিডিও নির্বাচন করা হয়নি", 14f, Color.WHITE)
@@ -168,198 +176,90 @@ class MainActivity : ComponentActivity() {
         previewPlayerView = PlayerView(this).apply {
             useController = true
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                220
+                ViewGroup.LayoutParams.MATCH_PARENT, 220
             ).apply { topMargin = 8; bottomMargin = 12 }
         }
         page.addView(previewPlayerView)
-
-        page.addView(label("ভিডিওর বিষয় / কী ঘটেছে", 14f, Color.LTGRAY, true))
-        topicInput = edit("যেমন: Free Fire funny gameplay, clutch, comedy")
+        page.addView(label("ভিডিওর বিষয় (ঐচ্ছিক)", 14f, Color.LTGRAY, true))
+        topicInput = edit("যেমন: Free Fire gameplay — AI দৃশ্য দেখে বিষয় বুঝবে")
         page.addView(topicInput)
-
-        page.addView(label("Gemini API Key (ঐচ্ছিক — AI SEO)", 14f, Color.LTGRAY, true))
-        geminiKeyInput = edit("API key এখানে দিন")
+        page.addView(label("Gemini API Key", 14f, Color.LTGRAY, true))
+        geminiKeyInput = edit("ভিডিও AI analysis চালাতে API key দিন")
         geminiKeyInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         page.addView(geminiKeyInput)
-
-        page.addView(button("২. AUTO PREPARE — Thumbnail + SEO", Color.rgb(0, 150, 115)) {
-            prepareContent()
-        })
-
-        page.addView(label("তৈরি হওয়া YouTube Title", 14f, Color.LTGRAY, true))
-        titleInput = edit("ভিডিওর Title")
-        page.addView(titleInput)
-
-        page.addView(label("Description", 14f, Color.LTGRAY, true))
-        descriptionInput = edit("ভিডিওর Description", multiline = true)
-        page.addView(descriptionInput)
-
-        page.addView(label("Tags — কমা দিয়ে আলাদা", 14f, Color.LTGRAY, true))
-        tagsInput = edit("Free Fire, Bangla Gaming, Anil Roy")
-        page.addView(tagsInput)
-
-        page.addView(thumbnailPreview().also { thumbnailPreview = it })
-        page.addView(button("SEO কপি করুন", Color.rgb(65, 75, 95)) {
-            val all = "TITLE\n${titleInput.text}\n\nDESCRIPTION\n${descriptionInput.text}\n\nTAGS\n${tagsInput.text}"
-            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("YouTube SEO", all))
-            status("SEO কপি হয়েছে।")
-        })
-
-        page.addView(label("PRO VIDEO EDITOR", 19f, Color.WHITE, true))
-        page.addView(label("Trim • Crop • Rotate • Watermark • Mute • MP4 Export", 13f, Color.LTGRAY))
-        page.addView(label("Trim range (seconds)", 14f, Color.LTGRAY, true))
-        trimStartInput = edit("শুরু: 0")
-        trimStartInput.setText("0")
-        page.addView(trimStartInput)
-        trimEndInput = edit("শেষের সময়, যেমন 60")
-        page.addView(trimEndInput)
-
-        page.addView(label("Aspect / Crop", 14f, Color.LTGRAY, true))
-        cropSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                listOf("Original", "YouTube 16:9 crop", "Shorts 9:16 crop", "Square 1:1 crop")
-            )
+        autoEditButton = button("২. AI AUTO EDIT + LONG/SHORTS + SEO", Color.rgb(0, 145, 110)) {
+            runAiAutoEdit()
         }
-        page.addView(cropSpinner)
+        page.addView(autoEditButton)
+        workflowSummary = label(
+            "AI workflow: video frames → Long/Shorts detection → edit plan → SEO → MP4 export.",
+            14f, Color.rgb(170, 220, 195)
+        )
+        page.addView(workflowSummary)
 
-        page.addView(label("Rotate video", 14f, Color.LTGRAY, true))
-        rotateSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                listOf("0°", "90°", "180°", "270°")
-            )
+        metadataPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
         }
-        page.addView(rotateSpinner)
+        metadataPanel.addView(label("AI-generated YouTube title — upload-এর আগে দেখে নিন", 14f, Color.LTGRAY, true))
+        titleInput = edit("YouTube title")
+        metadataPanel.addView(titleInput)
+        metadataPanel.addView(label("Description", 14f, Color.LTGRAY, true))
+        descriptionInput = edit("YouTube description", multiline = true)
+        metadataPanel.addView(descriptionInput)
+        metadataPanel.addView(label("Tags", 14f, Color.LTGRAY, true))
+        tagsInput = edit("Comma-separated tags")
+        metadataPanel.addView(tagsInput)
+        thumbnailPreview = thumbnailPreview()
+        metadataPanel.addView(thumbnailPreview)
+        page.addView(metadataPanel)
 
-        page.addView(label("Watermark / channel name", 14f, Color.LTGRAY, true))
-        watermarkInput = edit("Anil Roy 0.2 (খালি রাখলে watermark হবে না)")
-        watermarkInput.setText("Anil Roy 0.2")
-        page.addView(watermarkInput)
-
-        page.addView(label("Text overlay / Caption (optional)", 14f, Color.LTGRAY, true))
-        captionInput = edit("ভিডিওর ওপর যে লেখা দেখাতে চান")
-        page.addView(captionInput)
-        page.addView(label("Text overlay position", 14f, Color.LTGRAY, true))
-        captionPositionSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                listOf("Top", "Center", "Bottom")
-            )
-            setSelection(2)
-        }
-        page.addView(captionPositionSpinner)
-
-        page.addView(label("Original audio", 14f, Color.LTGRAY, true))
-        muteSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                listOf("Keep original audio", "Mute original audio")
-            )
-        }
-        page.addView(muteSpinner)
-
-        page.addView(label("Playback speed", 14f, Color.LTGRAY, true))
-        speedSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                listOf("0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x")
-            )
-            setSelection(2)
-        }
-        page.addView(speedSpinner)
-
-        page.addView(label("Brightness", 14f, Color.LTGRAY, true))
-        brightnessSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                listOf("-0.2", "-0.1", "0.0", "+0.1", "+0.2")
-            )
-            setSelection(2)
-        }
-        page.addView(brightnessSpinner)
-
-        page.addView(label("Contrast", 14f, Color.LTGRAY, true))
-        contrastSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                listOf("-0.2", "-0.1", "0.0", "+0.1", "+0.2")
-            )
-            setSelection(2)
-        }
-        page.addView(contrastSpinner)
-
-        page.addView(label("Output frame rate (maximum)", 14f, Color.LTGRAY, true))
-        frameRateSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                listOf("Source FPS", "30 FPS max", "60 FPS max")
-            )
-        }
-        page.addView(frameRateSpinner)
-
-        page.addView(button("EXPORT EDITED MP4", Color.rgb(95, 75, 175)) {
-            trimVideo()
-        })
-        page.addView(button("সম্পাদিত ভিডিও খুলুন", Color.rgb(55, 90, 120)) {
-            val uri = exportedVideoUri
-            if (uri == null) {
-                status("আগে EXPORT EDITED MP4 সম্পন্ন করুন।")
-            } else {
-                try {
-                    startActivity(
-                        Intent(Intent.ACTION_VIEW)
-                            .setDataAndType(uri, "video/mp4")
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    )
-                } catch (e: Exception) {
-                    status("ভিডিও খোলা যায়নি: ${e.message ?: "Gallery থেকে খুলুন"}")
-                }
-            }
-        })
-
-        page.addView(label("YouTube privacy", 14f, Color.LTGRAY, true))
-        privacySpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                listOf("Private", "Unlisted", "Public")
-            )
-        }
+        page.addView(label("YouTube privacy — Private ডিফল্ট", 14f, Color.LTGRAY, true))
+        privacySpinner = makeSpinner(listOf("Private", "Unlisted", "Public"), 0)
         page.addView(privacySpinner)
         youtubeAccountText = label("YouTube: সংযুক্ত নয়", 14f, Color.WHITE)
         page.addView(youtubeAccountText)
         page.addView(button("৩. YouTube account Connect", Color.rgb(180, 85, 35)) {
             connectYouTube()
         })
-        page.addView(button("Channel Dashboard + Latest Videos", Color.rgb(45, 105, 135)) {
-            loadYouTubeDashboard()
-        })
-        channelDashboardText = label("Channel dashboard এখনো load করা হয়নি।", 13f, Color.LTGRAY)
-        page.addView(channelDashboardText)
-        page.addView(button("৪. YouTube-এ Upload", Color.rgb(205, 45, 65)) {
+        uploadButton = button("৪. AI-EDITED VIDEO REVIEW করে UPLOAD", Color.rgb(195, 45, 65)) {
             uploadToYouTube()
-        })
+        }.apply { visibility = View.GONE }
+        page.addView(uploadButton)
 
-        statusText = label("Ready", 14f, Color.rgb(150, 220, 180))
+        statusText = label("Ready — প্রথমে ভিডিও নির্বাচন করুন।", 14f, Color.rgb(150, 220, 180))
         page.addView(gap(8))
         page.addView(statusText)
         page.addView(label(
-            "নোট: AI SEO-এর জন্য Gemini API key এবং YouTube upload-এর জন্য Google Cloud OAuth/API setup লাগবে।",
+            "Scene-based AI analysis-এর জন্য Gemini API key ও internet লাগবে। Upload আপনার অনুমোদনের পর হবে; Public নিজে নির্বাচন না করলে ভিডিও Private থাকবে।",
             12f, Color.LTGRAY
         ))
+
+        // AI controls the internal render settings; they are not shown as manual tools.
+        trimStartInput = edit("0")
+        trimEndInput = edit("0")
+        watermarkInput = edit("Anil Roy 0.2").apply { setText("Anil Roy 0.2") }
+        captionInput = edit("")
+        captionPositionSpinner = makeSpinner(listOf("Top", "Center", "Bottom"), 2)
+        rotateSpinner = makeSpinner(listOf("0°", "90°", "180°", "270°"), 0)
+        cropSpinner = makeSpinner(listOf("Original", "YouTube 16:9 crop", "Shorts 9:16 crop", "Square 1:1 crop"), 0)
+        muteSpinner = makeSpinner(listOf("Keep original audio", "Mute original audio"), 0)
+        speedSpinner = makeSpinner(listOf("0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x"), 2)
+        brightnessSpinner = makeSpinner(listOf("-0.2", "-0.1", "0.0", "+0.1", "+0.2"), 2)
+        contrastSpinner = makeSpinner(listOf("-0.2", "-0.1", "0.0", "+0.1", "+0.2"), 2)
+        frameRateSpinner = makeSpinner(listOf("Source FPS", "30 FPS max", "60 FPS max"), 0)
         setContentView(scroll)
     }
+
+    private fun makeSpinner(options: List<String>, selected: Int = 0): Spinner =
+        Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                options
+            )
+            setSelection(selected)
+        }
 
     private fun setupVideoPreview(uri: Uri) {
         previewPlayer?.release()
@@ -436,45 +336,237 @@ class MainActivity : ComponentActivity() {
         } ?: "Video"
     }
 
-    private fun prepareContent() {
+    private data class VideoFacts(
+        val durationMs: Long,
+        val width: Int,
+        val height: Int
+    )
+
+    private fun runAiAutoEdit() {
         val uri = selectedVideo
         if (uri == null) {
             status("আগে ভিডিও নির্বাচন করুন।")
             return
         }
-        status("Thumbnail ও SEO তৈরি হচ্ছে...")
-        val topic = topicInput.text.toString().trim()
         val key = geminiKeyInput.text.toString().trim()
+        if (key.isBlank()) {
+            status("ভিডিওর দৃশ্য বুঝে AI edit করার জন্য Gemini API key প্রয়োজন।")
+            return
+        }
+        autoEditButton.isEnabled = false
+        uploadButton.visibility = View.GONE
+        metadataPanel.visibility = View.GONE
+        status("ভিডিওর তথ্য ও sample frame বিশ্লেষণ হচ্ছে...")
+        val topic = topicInput.text.toString().trim()
         worker.execute {
             try {
-                val thumb = createThumbnail(uri, topic)
-                thumbnailFile = thumb
-                val seo = if (key.isNotBlank()) {
-                    try {
-                        generateGeminiSeo(key, topic, displayName(uri))
-                    } catch (e: Exception) {
-                        status("Gemini কাজ করেনি; Offline SEO তৈরি হচ্ছে।")
-                        localSeo(topic, displayName(uri))
-                    }
-                } else {
-                    localSeo(topic, displayName(uri))
-                }
+                val facts = inspectVideo(uri)
+                val durationSeconds = (facts.durationMs / 1000L).coerceAtLeast(1L)
+                val frames = sampleVideoFrames(uri, facts.durationMs)
+                if (frames.isEmpty()) throw IllegalStateException("ভিডিও থেকে sample frame পড়া যায়নি।")
+                val plan = generateGeminiAutoEditPlan(key, topic, displayName(uri), facts, frames)
+                val shorts = facts.height >= facts.width && facts.durationMs <= 180_000L
+                val startSec = plan.optDouble("start_sec", 0.0)
+                    .toLong().coerceIn(0L, (durationSeconds - 1L).coerceAtLeast(0L))
+                var endSec = plan.optDouble("end_sec", durationSeconds.toDouble())
+                    .toLong().coerceIn(startSec + 1L, durationSeconds)
+                if (endSec <= startSec) endSec = durationSeconds
+                val title = plan.optString("title").trim()
+                    .ifBlank { "Anil Roy 0.2 | Video" }.take(100)
+                val description = plan.optString("description").trim()
+                    .ifBlank { "ভিডিওটি দেখার জন্য ধন্যবাদ। Subscribe করুন Anil Roy 0.2." }
+                val tags = plan.optJSONArray("tags") ?: JSONArray(
+                    listOf("Anil Roy 0.2", "Bangla Gaming", "Gameplay")
+                )
+                val tagText = (0 until tags.length()).joinToString(", ") { tags.optString(it) }
+                val caption = plan.optString("caption").trim()
+                val brightness = plan.optDouble("brightness", 0.0).toFloat().coerceIn(-0.2f, 0.2f)
+                val contrast = plan.optDouble("contrast", 0.0).toFloat().coerceIn(-0.2f, 0.2f)
+                val speed = plan.optDouble("speed", 1.0).toFloat().coerceIn(0.5f, 2.0f)
+                val thumb = createThumbnail(uri, title)
+
                 runOnUiThread {
+                    isShortsOutput = shorts
+                    trimStartInput.setText(startSec.toString())
+                    trimEndInput.setText(endSec.toString())
+                    titleInput.setText(title)
+                    descriptionInput.setText(description)
+                    tagsInput.setText(tagText)
+                    captionInput.setText(caption)
+                    captionPositionSpinner.setSelection(2)
+                    cropSpinner.setSelection(0)
+                    setNumericSpinner(brightnessSpinner, listOf(-0.2f, -0.1f, 0f, 0.1f, 0.2f), brightness)
+                    setNumericSpinner(contrastSpinner, listOf(-0.2f, -0.1f, 0f, 0.1f, 0.2f), contrast)
+                    setNumericSpinner(speedSpinner, listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f), speed)
+                    thumbnailFile = thumb
                     thumbnailPreview.setImageBitmap(BitmapFactory.decodeFile(thumb.absolutePath))
                     thumbnailPreview.visibility = View.VISIBLE
-                    titleInput.setText(seo.optString("title"))
-                    descriptionInput.setText(seo.optString("description"))
-                    tagsInput.setText(joinJsonArray(seo.optJSONArray("tags")))
-                    if (key.isBlank()) {
-                        status("Thumbnail + Offline SEO তৈরি হয়েছে। AI SEO-এর জন্য Gemini key দিন।")
-                    } else {
-                        status("Thumbnail + SEO তৈরি হয়েছে।")
+                    metadataPanel.visibility = View.VISIBLE
+                    workflowSummary.text = buildString {
+                        append("AI analysis complete\n")
+                        append("Format: ").append(if (shorts) "YouTube Shorts" else "Long-form video")
+                        append("  •  ").append(facts.width).append("×").append(facts.height)
+                        append("\nSource duration: ").append(durationSeconds).append(" sec")
+                        append("\nAI-selected edit: ").append(startSec).append("–").append(endSec).append(" sec")
+                        append("\nScene summary: ").append(plan.optString("summary", "Sampled video frames analyzed."))
+                        append("\nNote: This build analyzes sampled frames; full audio transcription and multi-track montage are not included yet.")
                     }
+                    status("AI edit plan তৈরি। এখন MP4 export হচ্ছে...")
+                    autoEditButton.isEnabled = true
+                    trimVideo()
                 }
             } catch (e: Exception) {
-                status("কাজ হয়নি: ${e.message ?: "ভিডিওটি আবার নির্বাচন করুন"}")
+                runOnUiThread { autoEditButton.isEnabled = true }
+                status("AI auto edit হয়নি: ${e.message ?: "API key, internet বা video format পরীক্ষা করুন"}")
             }
         }
+    }
+
+    private fun inspectVideo(uri: Uri): VideoFacts {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(this, uri)
+            val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: throw IllegalStateException("ভিডিওর duration পড়া যায়নি।")
+            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                ?.toIntOrNull() ?: 0
+            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                ?.toIntOrNull() ?: 0
+            if (duration <= 0L || width <= 0 || height <= 0) {
+                throw IllegalStateException("ভিডিওর duration বা resolution পাওয়া যায়নি।")
+            }
+            return VideoFacts(duration, width, height)
+        } finally {
+            retriever.release()
+        }
+    }
+
+    private fun sampleVideoFrames(uri: Uri, durationMs: Long): List<Pair<Long, String>> {
+        val retriever = MediaMetadataRetriever()
+        val result = mutableListOf<Pair<Long, String>>()
+        try {
+            retriever.setDataSource(this, uri)
+            val count = 5
+            for (i in 0 until count) {
+                val timeMs = (durationMs * (i + 1L)) / (count + 1L)
+                val frame = retriever.getFrameAtTime(
+                    timeMs * 1000L,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                ) ?: continue
+                val maxSide = 640
+                val scale = minOf(1f, maxSide.toFloat() / maxOf(frame.width, frame.height))
+                val scaled = if (scale < 1f) Bitmap.createScaledBitmap(
+                    frame,
+                    (frame.width * scale).toInt().coerceAtLeast(1),
+                    (frame.height * scale).toInt().coerceAtLeast(1),
+                    true
+                ) else frame
+                val bytes = java.io.ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, 68, bytes)
+                result.add(Pair(timeMs / 1000L, Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)))
+                if (scaled !== frame) scaled.recycle()
+                frame.recycle()
+            }
+        } finally {
+            retriever.release()
+        }
+        return result
+    }
+
+    private fun generateGeminiAutoEditPlan(
+        apiKey: String,
+        topic: String,
+        fileName: String,
+        facts: VideoFacts,
+        frames: List<Pair<Long, String>>
+    ): JSONObject {
+        val key = URLEncoder.encode(apiKey, "UTF-8")
+        val listUrl = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$key")
+        val listConn = (listUrl.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 20000
+            readTimeout = 20000
+        }
+        val listCode = listConn.responseCode
+        val listStream = if (listCode in 200..299) listConn.inputStream else listConn.errorStream
+        val listBody = listStream?.bufferedReader()?.use { it.readText() } ?: ""
+        listConn.disconnect()
+        if (listCode !in 200..299) throw IllegalStateException("Gemini model API error HTTP $listCode")
+        val models = JSONObject(listBody).optJSONArray("models")
+            ?: throw IllegalStateException("Gemini model list পাওয়া যায়নি")
+        val candidates = mutableListOf<String>()
+        for (i in 0 until models.length()) {
+            val model = models.getJSONObject(i)
+            val methods = model.optJSONArray("supportedGenerationMethods") ?: JSONArray()
+            var supports = false
+            for (j in 0 until methods.length()) {
+                if (methods.optString(j) == "generateContent") supports = true
+            }
+            val name = model.optString("name")
+            if (supports && name.startsWith("models/")) candidates.add(name)
+        }
+        val model = candidates.firstOrNull { it.contains("flash", true) }
+            ?: candidates.firstOrNull()
+            ?: throw IllegalStateException("এই API key-তে generateContent model নেই")
+
+        val prompt = """
+            You are the visual editor and YouTube metadata strategist for Anil Roy 0.2.
+            Analyze the attached timestamped sample frames from the ACTUAL uploaded video.
+            Video filename: $fileName
+            Creator context: $topic
+            Duration seconds: ${facts.durationMs / 1000L}
+            Resolution: ${facts.width}x${facts.height}
+            The images are sampled across the timeline. You have NOT received an audio transcript.
+            Do not invent dialogue, events, game outcomes, people, sponsors, or claims not visible.
+            Choose a continuous segment that best represents the visible subject. If uncertain, use the full duration.
+            Return only valid JSON with these fields:
+            summary (one concise factual sentence about visible content),
+            start_sec (integer), end_sec (integer),
+            title (max 95 characters, accurate and compelling),
+            description (useful natural description, no keyword stuffing, 2-3 relevant hashtags),
+            tags (array of 8-15 accurate search tags),
+            caption (short on-screen hook, max 5 words; empty if not suitable),
+            brightness (one of -0.2,-0.1,0,0.1,0.2),
+            contrast (one of -0.2,-0.1,0,0.1,0.2),
+            speed (one of 0.75,1.0,1.25,1.5).
+            Do not guarantee ranking, virality, views, or subscribers. Prioritize relevance, clarity and viewer intent.
+            Do not use misleading clickbait.
+        """.trimIndent()
+        val parts = JSONArray().put(JSONObject().put("text", prompt))
+        frames.forEach { frame ->
+            parts.put(JSONObject().put("text", "Video frame at ${frame.first} seconds"))
+            parts.put(
+                JSONObject().put(
+                    "inline_data",
+                    JSONObject().put("mime_type", "image/jpeg").put("data", frame.second)
+                )
+            )
+        }
+        val requestBody = JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
+            .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/$model:generateContent?key=$key")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 25000
+            readTimeout = 60000
+            setRequestProperty("Content-Type", "application/json")
+        }
+        conn.outputStream.use { it.write(requestBody.toString().toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val responseText = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        conn.disconnect()
+        if (code !in 200..299) throw IllegalStateException("Gemini analysis error HTTP $code: ${responseText.take(180)}")
+        val text = JSONObject(responseText).getJSONArray("candidates").getJSONObject(0)
+            .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
+        return JSONObject(text.trim())
+    }
+
+    private fun setNumericSpinner(spinner: Spinner, values: List<Float>, target: Float) {
+        val index = values.indices.minByOrNull { kotlin.math.abs(values[it] - target) } ?: 0
+        spinner.setSelection(index)
     }
 
     private fun localSeo(topic: String, fileName: String): JSONObject {
@@ -708,7 +800,8 @@ class MainActivity : ComponentActivity() {
                     trimmedVideo = output
                     try {
                         exportedVideoUri = saveExportToGallery(output)
-                        status("Export সম্পন্ন! Edited MP4 ফোনের Movies/Anil AI Manager ফোল্ডারে সেভ হয়েছে।")
+                        uploadButton.visibility = View.VISIBLE
+                    status("AI edit export সম্পন্ন! ভিডিও review করে YouTube-এ upload করুন।")
                     } catch (e: Exception) {
                         status("Export সম্পন্ন, কিন্তু Gallery-তে সেভ হয়নি: ${e.message ?: "ফাইল app storage-এ আছে"}")
                     }
@@ -719,7 +812,8 @@ class MainActivity : ComponentActivity() {
                     exportResult: ExportResult,
                     exportException: ExportException
                 ) {
-                    status("Trim error: ${exportException.message}")
+                    uploadButton.visibility = View.GONE
+                    status("AI edit export error: ${exportException.message}")
                 }
             }).build()
         transformer.start(editedItem, output.absolutePath)
@@ -935,8 +1029,12 @@ class MainActivity : ComponentActivity() {
             status("আগে ভিডিও নির্বাচন করুন।")
             return
         }
+        if (trimmedVideo == null) {
+            status("আগে AI AUTO EDIT সম্পন্ন করুন।")
+            return
+        }
         if (title.isBlank()) {
-            status("আগে Auto Prepare করুন অথবা Title লিখুন।")
+            status("AI-generated title review করুন।")
             return
         }
         val account = signedInAccount ?: GoogleSignIn.getLastSignedInAccount(this)
@@ -971,7 +1069,7 @@ class MainActivity : ComponentActivity() {
                 )
                 var thumbnailStatus = ""
                 val thumb = thumbnailFile
-                if (thumb != null) {
+                if (thumb != null && !isShortsOutput) {
                     try {
                         uploadThumbnail(token, videoId, thumb)
                         thumbnailStatus = " Thumbnail-ও সেট হয়েছে."
