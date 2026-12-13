@@ -46,6 +46,8 @@ import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import com.google.android.gms.auth.GoogleAuthUtil
 import com.google.android.gms.auth.UserRecoverableAuthException
 import com.google.android.gms.auth.api.signin.GoogleSignIn
@@ -77,7 +79,9 @@ class MainActivity : ComponentActivity() {
     private var thumbnailFile: File? = null
     private var signedInAccount: GoogleSignInAccount? = null
     private var exportedVideoUri: Uri? = null
+    private var previewPlayer: ExoPlayer? = null
 
+    private lateinit var previewPlayerView: PlayerView
     private lateinit var selectedText: TextView
     private lateinit var statusText: TextView
     private lateinit var thumbnailPreview: ImageView
@@ -112,7 +116,8 @@ class MainActivity : ComponentActivity() {
                 )
             } catch (_: Exception) { }
             selectedText.text = "নির্বাচিত: ${displayName(uri)}"
-            status("ভিডিও নেওয়া হয়েছে। এখন Auto Prepare চাপুন।")
+            setupVideoPreview(uri)
+            status("ভিডিও নেওয়া হয়েছে। Preview দেখে Trim/Export সেট করুন।")
         }
     }
 
@@ -155,6 +160,15 @@ class MainActivity : ComponentActivity() {
         })
         selectedText = label("এখনো ভিডিও নির্বাচন করা হয়নি", 14f, Color.WHITE)
         page.addView(selectedText)
+
+        previewPlayerView = PlayerView(this).apply {
+            useController = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                220
+            ).apply { topMargin = 8; bottomMargin = 12 }
+        }
+        page.addView(previewPlayerView)
 
         page.addView(label("ভিডিওর বিষয় / কী ঘটেছে", 14f, Color.LTGRAY, true))
         topicInput = edit("যেমন: Free Fire funny gameplay, clutch, comedy")
@@ -322,6 +336,16 @@ class MainActivity : ComponentActivity() {
             12f, Color.LTGRAY
         ))
         setContentView(scroll)
+    }
+
+    private fun setupVideoPreview(uri: Uri) {
+        previewPlayer?.release()
+        previewPlayer = ExoPlayer.Builder(this).build().also { player ->
+            previewPlayerView.player = player
+            player.setMediaItem(MediaItem.fromUri(uri))
+            player.prepare()
+            player.playWhenReady = false
+        }
     }
 
     private fun label(text: String, size: Float, color: Int, bold: Boolean = false): TextView =
@@ -908,6 +932,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        previewPlayerView.player = null
+        previewPlayer?.release()
+        previewPlayer = null
         worker.shutdown()
         super.onDestroy()
     }
