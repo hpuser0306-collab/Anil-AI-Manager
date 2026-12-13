@@ -1,96 +1,674 @@
 package com.anil.aimanager
 
-import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
-import android.provider.OpenableColumns
+import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.media3.common.MediaItem
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
+import com.google.android.gms.auth.GoogleAuthUtil
+import com.google.android.gms.auth.UserRecoverableAuthException
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.auth.api.signin.GoogleSignInAccount
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.Scope
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.Locale
+import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
 
-    private lateinit var selectedVideoText: TextView
+    companion object {
+        private const val YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
+        private const val REQUEST_AUTH_RESOLUTION = 701
+    }
+
+    private val worker = Executors.newSingleThreadExecutor()
+    private var selectedVideo: Uri? = null
+    private var trimmedVideo: File? = null
+    private var thumbnailFile: File? = null
+    private var signedInAccount: GoogleSignInAccount? = null
+
+    private lateinit var selectedText: TextView
     private lateinit var statusText: TextView
-    private var selectedVideoUri: Uri? = null
+    private lateinit var thumbnailPreview: ImageView
+    private lateinit var topicInput: EditText
+    private lateinit var geminiKeyInput: EditText
+    private lateinit var titleInput: EditText
+    private lateinit var descriptionInput: EditText
+    private lateinit var tagsInput: EditText
+    private lateinit var trimStartInput: EditText
+    private lateinit var trimEndInput: EditText
+    private lateinit var privacySpinner: Spinner
+    private lateinit var youtubeAccountText: TextView
 
     private val videoPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            selectedVideoUri = uri
-            showSelectedVideo(uri)
-            statusText.text =
-                "ভিডিও নির্বাচন হয়েছে। এডিটিং, SEO ও YouTube upload চালু করতে পরবর্তী সার্ভিস সংযোগ প্রয়োজন।"
+            selectedVideo = uri
+            trimmedVideo = null
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) { }
+            selectedText.text = "নির্বাচিত: ${displayName(uri)}"
+            status("ভিডিও নেওয়া হয়েছে। এখন Auto Prepare চাপুন।")
+        }
+    }
+
+    private val signInLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        try {
+            val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
+            signedInAccount = task.getResult(ApiException::class.java)
+            youtubeAccountText.text = "YouTube: ${signedInAccount?.email ?: "Connected"}"
+            status("YouTube account সংযুক্ত হয়েছে।")
+        } catch (e: Exception) {
+            status("YouTube সংযোগ হয়নি: ${e.message ?: "আবার চেষ্টা করুন"}")
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        signedInAccount = GoogleSignIn.getLastSignedInAccount(this)
+        buildScreen()
+        signedInAccount?.let {
+            youtubeAccountText.text = "YouTube: ${it.email ?: "Connected"}"
+        }
+    }
 
-        val root = LinearLayout(this).apply {
+    private fun buildScreen() {
+        val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(28, 40, 28, 28)
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
+            setPadding(20, 24, 20, 28)
+            setBackgroundColor(Color.rgb(12, 17, 29))
+        }
+        val scroll = ScrollView(this).apply { addView(page) }
+
+        page.addView(label("ANIL AI MANAGER PRO", 25f, Color.WHITE, true))
+        page.addView(label("ভিডিও → Thumbnail → SEO → YouTube", 14f, Color.LTGRAY))
+        page.addView(gap(16))
+
+        page.addView(button("১. ফোন থেকে ভিডিও নির্বাচন", Color.rgb(35, 105, 210)) {
+            videoPicker.launch(arrayOf("video/*"))
+        })
+        selectedText = label("এখনো ভিডিও নির্বাচন করা হয়নি", 14f, Color.WHITE)
+        page.addView(selectedText)
+
+        page.addView(label("ভিডিওর বিষয় / কী ঘটেছে", 14f, Color.LTGRAY, true))
+        topicInput = edit("যেমন: Free Fire funny gameplay, clutch, comedy")
+        page.addView(topicInput)
+
+        page.addView(label("Gemini API Key (ঐচ্ছিক — AI SEO)", 14f, Color.LTGRAY, true))
+        geminiKeyInput = edit("API key এখানে দিন")
+        geminiKeyInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        page.addView(geminiKeyInput)
+
+        page.addView(button("২. AUTO PREPARE — Thumbnail + SEO", Color.rgb(0, 150, 115)) {
+            prepareContent()
+        })
+
+        page.addView(label("তৈরি হওয়া YouTube Title", 14f, Color.LTGRAY, true))
+        titleInput = edit("ভিডিওর Title")
+        page.addView(titleInput)
+
+        page.addView(label("Description", 14f, Color.LTGRAY, true))
+        descriptionInput = edit("ভিডিওর Description", multiline = true)
+        page.addView(descriptionInput)
+
+        page.addView(label("Tags — কমা দিয়ে আলাদা", 14f, Color.LTGRAY, true))
+        tagsInput = edit("Free Fire, Bangla Gaming, Anil Roy")
+        page.addView(tagsInput)
+
+        page.addView(thumbnailPreview().also { thumbnailPreview = it })
+        page.addView(button("SEO কপি করুন", Color.rgb(65, 75, 95)) {
+            val all = "TITLE\n${titleInput.text}\n\nDESCRIPTION\n${descriptionInput.text}\n\nTAGS\n${tagsInput.text}"
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("YouTube SEO", all))
+            status("SEO কপি হয়েছে।")
+        })
+
+        page.addView(label("ঐচ্ছিক Video Trim (সেকেন্ড)", 14f, Color.LTGRAY, true))
+        trimStartInput = edit("শুরু: 0")
+        trimStartInput.setText("0")
+        page.addView(trimStartInput)
+        trimEndInput = edit("শেষের সময়, যেমন 60")
+        page.addView(trimEndInput)
+        page.addView(button("Trim করে MP4 বানান", Color.rgb(95, 75, 175)) {
+            trimVideo()
+        })
+
+        page.addView(label("YouTube privacy", 14f, Color.LTGRAY, true))
+        privacySpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("Private", "Unlisted", "Public")
             )
         }
+        page.addView(privacySpinner)
+        youtubeAccountText = label("YouTube: সংযুক্ত নয়", 14f, Color.WHITE)
+        page.addView(youtubeAccountText)
+        page.addView(button("৩. YouTube account Connect", Color.rgb(180, 85, 35)) {
+            connectYouTube()
+        })
+        page.addView(button("৪. YouTube-এ Upload", Color.rgb(205, 45, 65)) {
+            uploadToYouTube()
+        })
 
-        val heading = TextView(this).apply {
-            text = "ANIL AI MANAGER PRO"
-            textSize = 24f
-            gravity = Gravity.CENTER
+        statusText = label("Ready", 14f, Color.rgb(150, 220, 180))
+        page.addView(gap(8))
+        page.addView(statusText)
+        page.addView(label(
+            "নোট: AI SEO-এর জন্য Gemini API key এবং YouTube upload-এর জন্য Google Cloud OAuth/API setup লাগবে।",
+            12f, Color.LTGRAY
+        ))
+        setContentView(scroll)
+    }
+
+    private fun label(text: String, size: Float, color: Int, bold: Boolean = false): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = size
+            setTextColor(color)
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, 8, 0, 8)
         }
 
-        val subtitle = TextView(this).apply {
-            text = "ভিডিও দিন — কাজের অবস্থা এখানে দেখুন"
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setPadding(0, 12, 0, 28)
+    private fun edit(hintText: String, multiline: Boolean = false): EditText =
+        EditText(this).apply {
+            hint = hintText
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            setSingleLine(!multiline)
+            if (multiline) {
+                minLines = 3
+                gravity = Gravity.TOP
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            }
+            setPadding(12, 8, 12, 8)
+            setBackgroundColor(Color.rgb(35, 43, 59))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 8 }
         }
 
-        val chooseButton = Button(this).apply {
-            text = "ভিডিও নির্বাচন করুন"
-            setOnClickListener {
-                videoPicker.launch(arrayOf("video/*"))
+    private fun button(text: String, color: Int, action: () -> Unit): Button =
+        Button(this).apply {
+            this.text = text
+            setTextColor(Color.WHITE)
+            setBackgroundColor(color)
+            setOnClickListener { action() }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 6; bottomMargin = 6 }
+        }
+
+    private fun gap(height: Int): View = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(1, height)
+    }
+
+    private fun thumbnailPreview(): ImageView = ImageView(this).apply {
+        adjustViewBounds = true
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        visibility = View.GONE
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 190
+        ).apply { topMargin = 12; bottomMargin = 8 }
+    }
+
+    private fun status(message: String) {
+        runOnUiThread { statusText.text = message }
+    }
+
+    private fun displayName(uri: Uri): String {
+        return contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+            if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else "Video"
+        } ?: "Video"
+    }
+
+    private fun prepareContent() {
+        val uri = selectedVideo
+        if (uri == null) {
+            status("আগে ভিডিও নির্বাচন করুন।")
+            return
+        }
+        status("Thumbnail ও SEO তৈরি হচ্ছে...")
+        val topic = topicInput.text.toString().trim()
+        val key = geminiKeyInput.text.toString().trim()
+        worker.execute {
+            try {
+                val thumb = createThumbnail(uri, topic)
+                thumbnailFile = thumb
+                val seo = if (key.isNotBlank()) {
+                    try {
+                        generateGeminiSeo(key, topic, displayName(uri))
+                    } catch (e: Exception) {
+                        status("Gemini কাজ করেনি; Offline SEO তৈরি হচ্ছে।")
+                        localSeo(topic, displayName(uri))
+                    }
+                } else {
+                    localSeo(topic, displayName(uri))
+                }
+                runOnUiThread {
+                    thumbnailPreview.setImageBitmap(BitmapFactory.decodeFile(thumb.absolutePath))
+                    thumbnailPreview.visibility = View.VISIBLE
+                    titleInput.setText(seo.optString("title"))
+                    descriptionInput.setText(seo.optString("description"))
+                    tagsInput.setText(joinJsonArray(seo.optJSONArray("tags")))
+                    if (key.isBlank()) {
+                        status("Thumbnail + Offline SEO তৈরি হয়েছে। AI SEO-এর জন্য Gemini key দিন।")
+                    } else {
+                        status("Thumbnail + SEO তৈরি হয়েছে।")
+                    }
+                }
+            } catch (e: Exception) {
+                status("কাজ হয়নি: ${e.message ?: "ভিডিওটি আবার নির্বাচন করুন"}")
             }
         }
-
-        selectedVideoText = TextView(this).apply {
-            text = "এখনো কোনো ভিডিও নির্বাচন করা হয়নি"
-            textSize = 14f
-            setPadding(0, 22, 0, 16)
-        }
-
-        statusText = TextView(this).apply {
-            text = "প্রস্তুত"
-            textSize = 14f
-            setPadding(0, 8, 0, 0)
-        }
-
-        root.addView(heading)
-        root.addView(subtitle)
-        root.addView(chooseButton)
-        root.addView(selectedVideoText)
-        root.addView(statusText)
-        setContentView(root)
     }
 
-    private fun showSelectedVideo(uri: Uri) {
-        val name = queryDisplayName(uri) ?: uri.lastPathSegment ?: "Selected video"
-        selectedVideoText.text = "নির্বাচিত ভিডিও: $name"
+    private fun localSeo(topic: String, fileName: String): JSONObject {
+        val clean = (topic.ifBlank { fileName.substringBeforeLast('.') })
+            .replace(Regex("[_\\-]+"), " ")
+            .trim()
+            .ifBlank { "New video" }
+        val title = "${clean} | Anil Roy 0.2".take(100)
+        val description = buildString {
+            append(clean)
+            append("\n\nWatch more videos on Anil Roy 0.2.")
+            append("\nSubscribe for more videos.")
+            append("\n\n#AnilRoy #BanglaGaming #Gameplay")
+        }
+        val tags = JSONArray(listOf(
+            "Anil Roy 0.2", "Bangla Gaming", "Gameplay", "Funny Gaming",
+            "Free Fire", "Gaming Video", "Bangladesh Gamer"
+        ))
+        return JSONObject().put("title", title).put("description", description).put("tags", tags)
     }
 
-    private fun queryDisplayName(uri: Uri): String? {
-        return contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            val nameColumn = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (nameColumn >= 0 && cursor.moveToFirst()) cursor.getString(nameColumn) else null
+    private fun generateGeminiSeo(apiKey: String, topic: String, fileName: String): JSONObject {
+        val key = URLEncoder.encode(apiKey, "UTF-8")
+        val listUrl = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$key")
+        val listConn = (listUrl.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 20000
+            readTimeout = 20000
         }
+        val listBody = listConn.inputStream.bufferedReader().use { it.readText() }
+        listConn.disconnect()
+        val models = JSONObject(listBody).optJSONArray("models")
+            ?: throw IllegalStateException("Gemini model list পাওয়া যায়নি")
+        val candidates = mutableListOf<String>()
+        for (i in 0 until models.length()) {
+            val m = models.getJSONObject(i)
+            val methods = m.optJSONArray("supportedGenerationMethods") ?: JSONArray()
+            var supports = false
+            for (j in 0 until methods.length()) {
+                if (methods.optString(j) == "generateContent") supports = true
+            }
+            val name = m.optString("name")
+            if (supports && name.startsWith("models/")) candidates.add(name)
+        }
+        val model = candidates.firstOrNull { it.contains("flash", true) }
+            ?: candidates.firstOrNull()
+            ?: throw IllegalStateException("এই API key-তে generateContent model নেই")
+
+        val prompt = """
+            You are a YouTube SEO editor for the channel Anil Roy 0.2.
+            Create accurate metadata for this video. Do not invent events or claim things not supplied.
+            Video filename: $fileName
+            Creator's topic/context: $topic
+            Return only valid JSON with these keys:
+            title (max 100 characters), description (natural, useful, include 3 relevant hashtags),
+            tags (array of 8-15 short search tags). Use Bangla/English mix suitable for a Bangladesh audience.
+        """.trimIndent()
+        val requestBody = JSONObject()
+            .put("contents", JSONArray().put(
+                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+            ))
+            .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
+        val url = URL(
+            "https://generativelanguage.googleapis.com/v1beta/$model:generateContent?key=$key"
+        )
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 25000
+            readTimeout = 45000
+            setRequestProperty("Content-Type", "application/json")
+        }
+        conn.outputStream.use { it.write(requestBody.toString().toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val responseText = stream.bufferedReader().use { it.readText() }
+        conn.disconnect()
+        if (code !in 200..299) throw IllegalStateException("Gemini API error $code")
+        val response = JSONObject(responseText)
+        val text = response.getJSONArray("candidates").getJSONObject(0)
+            .getJSONObject("content").getJSONArray("parts").getJSONObject(0)
+            .getString("text")
+        return JSONObject(text.trim())
+    }
+
+    private fun joinJsonArray(array: JSONArray?): String {
+        if (array == null) return ""
+        return (0 until array.length()).joinToString(", ") { array.optString(it) }
+    }
+
+    private fun createThumbnail(uri: Uri, topic: String): File {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(this, uri)
+            val frame = retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.getFrameAtTime(0L)
+                ?: throw IllegalStateException("ভিডিও থেকে frame পাওয়া যায়নি")
+            val targetWidth = 1280
+            val targetHeight = 720
+            val scale = maxOf(targetWidth.toFloat() / frame.width, targetHeight.toFloat() / frame.height)
+            val scaled = Bitmap.createScaledBitmap(
+                frame,
+                (frame.width * scale).toInt(),
+                (frame.height * scale).toInt(),
+                true
+            )
+            val x = (scaled.width - targetWidth) / 2
+            val y = (scaled.height - targetHeight) / 2
+            val bitmap = Bitmap.createBitmap(scaled, x, y, targetWidth, targetHeight)
+                .copy(Bitmap.Config.ARGB_8888, true)
+            val canvas = Canvas(bitmap)
+            val shade = Paint().apply { color = Color.argb(175, 0, 0, 0) }
+            canvas.drawRect(0f, 520f, 1280f, 720f, shade)
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 58f
+                typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+                setShadowLayer(5f, 2f, 2f, Color.BLACK)
+            }
+            val words = (topic.ifBlank { "ANIL ROY 0.2" }).uppercase(Locale.getDefault()).take(34)
+            canvas.drawText(words, 640f, 640f, textPaint)
+            val outDir = getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES) ?: cacheDir
+            val out = File(outDir, "anil_thumbnail.jpg")
+            out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            frame.recycle()
+            scaled.recycle()
+            bitmap.recycle()
+            return out
+        } finally {
+            retriever.release()
+        }
+    }
+
+    private fun trimVideo() {
+        val uri = selectedVideo
+        if (uri == null) {
+            status("আগে ভিডিও নির্বাচন করুন।")
+            return
+        }
+        val startMs = (trimStartInput.text.toString().toLongOrNull() ?: 0L) * 1000L
+        val endSec = trimEndInput.text.toString().toLongOrNull()
+        if (endSec == null || endSec * 1000L <= startMs) {
+            status("Trim শেষের সময় শুরু থেকে বেশি দিন।")
+            return
+        }
+        status("Video trim export শুরু হয়েছে...")
+        val output = File(cacheDir, "anil_edited_${System.currentTimeMillis()}.mp4")
+        val mediaItem = MediaItem.Builder()
+            .setUri(uri)
+            .setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(startMs)
+                    .setEndPositionMs(endSec * 1000L)
+                    .build()
+            ).build()
+        val transformer = Transformer.Builder(this)
+            .addListener(object : Transformer.Listener {
+                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                    trimmedVideo = output
+                    status("Trim সম্পন্ন। Upload হলে edited video যাবে।")
+                }
+
+                override fun onError(
+                    composition: Composition,
+                    exportResult: ExportResult,
+                    exportException: ExportException
+                ) {
+                    status("Trim error: ${exportException.message}")
+                }
+            }).build()
+        transformer.start(mediaItem, output.absolutePath)
+    }
+
+    private fun connectYouTube() {
+        val options = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+            .requestEmail()
+            .requestScopes(Scope(YOUTUBE_SCOPE))
+            .build()
+        signInLauncher.launch(GoogleSignIn.getClient(this, options).signInIntent)
+    }
+
+    private fun uploadToYouTube() {
+        val uri = selectedVideo
+        val title = titleInput.text.toString().trim()
+        val description = descriptionInput.text.toString().trim()
+        if (uri == null) {
+            status("আগে ভিডিও নির্বাচন করুন।")
+            return
+        }
+        if (title.isBlank()) {
+            status("আগে Auto Prepare করুন অথবা Title লিখুন।")
+            return
+        }
+        val account = signedInAccount ?: GoogleSignIn.getLastSignedInAccount(this)
+        if (account?.account == null) {
+            status("আগে YouTube account Connect করুন।")
+            return
+        }
+        val tags = tagsInput.text.toString().split(",").map { it.trim() }.filter { it.isNotBlank() }.take(20)
+        val privacy = when (privacySpinner.selectedItemPosition) {
+            1 -> "unlisted"
+            2 -> "public"
+            else -> "private"
+        }
+        status("YouTube authorization ও upload শুরু হচ্ছে...")
+        worker.execute {
+            try {
+                @Suppress("DEPRECATION")
+                val token = GoogleAuthUtil.getToken(
+                    this,
+                    account.account!!,
+                    "oauth2:$YOUTUBE_SCOPE"
+                )
+                val uploadFile = trimmedVideo
+                val videoId = uploadVideoResumable(
+                    token = token,
+                    uri = if (uploadFile == null) uri else null,
+                    file = uploadFile,
+                    title = title.take(100),
+                    description = description,
+                    tags = tags,
+                    privacy = privacy
+                )
+                var thumbnailStatus = ""
+                val thumb = thumbnailFile
+                if (thumb != null) {
+                    try {
+                        uploadThumbnail(token, videoId, thumb)
+                        thumbnailStatus = " Thumbnail-ও সেট হয়েছে."
+                    } catch (_: Exception) {
+                        thumbnailStatus = " ভিডিও আপলোড হয়েছে; custom thumbnail API-তে সেট হয়নি।"
+                    }
+                }
+                status("Upload সফল! Video ID: $videoId.$thumbnailStatus")
+            } catch (e: UserRecoverableAuthException) {
+                runOnUiThread { startActivityForResult(e.intent, REQUEST_AUTH_RESOLUTION) }
+                status("Google permission অনুমোদন করুন, তারপর Upload চাপুন।")
+            } catch (e: Exception) {
+                status("Upload হয়নি: ${e.message ?: "আবার চেষ্টা করুন"}")
+            }
+        }
+    }
+
+    private fun uploadVideoResumable(
+        token: String,
+        uri: Uri?,
+        file: File?,
+        title: String,
+        description: String,
+        tags: List<String>,
+        privacy: String
+    ): String {
+        val size: Long
+        val mime: String
+        if (file != null) {
+            size = file.length()
+            mime = "video/mp4"
+        } else {
+            val videoUri = uri ?: throw IllegalStateException("Video missing")
+            size = contentResolver.openAssetFileDescriptor(videoUri, "r")?.use { afd ->
+                if (afd.length >= 0) afd.length else afd.parcelFileDescriptor.statSize
+            } ?: -1L
+            mime = contentResolver.getType(videoUri) ?: "video/mp4"
+        }
+        if (size <= 0) throw IllegalStateException("ভিডিওর file size পড়া যায়নি; ফোনে save করা ভিডিও নিন।")
+
+        val body = JSONObject()
+            .put("snippet", JSONObject()
+                .put("title", title)
+                .put("description", description)
+                .put("tags", JSONArray(tags))
+                .put("categoryId", "20"))
+            .put("status", JSONObject().put("privacyStatus", privacy))
+
+        val initUrl = URL("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status")
+        val init = (initUrl.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 30000
+            readTimeout = 30000
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("X-Upload-Content-Length", size.toString())
+            setRequestProperty("X-Upload-Content-Type", mime)
+        }
+        init.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val initCode = init.responseCode
+        val uploadUrl = init.getHeaderField("Location")
+        val initError = if (initCode !in 200..299) {
+            (init.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $initCode")
+        } else ""
+        init.disconnect()
+        if (initCode !in 200..299 || uploadUrl.isNullOrBlank()) {
+            throw IllegalStateException("YouTube upload session error: $initError")
+        }
+
+        val put = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "PUT"
+            doOutput = true
+            connectTimeout = 30000
+            readTimeout = 0
+            setFixedLengthStreamingMode(size)
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", mime)
+        }
+        val input: InputStream = if (file != null) {
+            file.inputStream()
+        } else {
+            contentResolver.openInputStream(uri!!) ?: throw IllegalStateException("ভিডিও পড়া যাচ্ছে না")
+        }
+        input.use { source ->
+            put.outputStream.use { sink ->
+                val buffer = ByteArray(1024 * 1024)
+                var sent = 0L
+                while (true) {
+                    val count = source.read(buffer)
+                    if (count < 0) break
+                    sink.write(buffer, 0, count)
+                    sent += count
+                    val percent = ((sent * 100) / size).toInt()
+                    if (percent % 10 == 0) status("YouTube upload: $percent%")
+                }
+            }
+        }
+        val code = put.responseCode
+        val responseText = (if (code in 200..299) put.inputStream else put.errorStream)
+            ?.bufferedReader()?.use { it.readText() } ?: ""
+        put.disconnect()
+        if (code !in 200..299) throw IllegalStateException("YouTube upload error HTTP $code")
+        return JSONObject(responseText).optString("id").ifBlank {
+            throw IllegalStateException("Upload হয়েছে, কিন্তু video ID পাওয়া যায়নি")
+        }
+    }
+
+    private fun uploadThumbnail(token: String, videoId: String, file: File) {
+        val url = URL(
+            "https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=" +
+                URLEncoder.encode(videoId, "UTF-8") + "&uploadType=media"
+        )
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 30000
+            readTimeout = 30000
+            setFixedLengthStreamingMode(file.length())
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "image/jpeg")
+        }
+        file.inputStream().use { input ->
+            conn.outputStream.use { output -> input.copyTo(output) }
+        }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            val error = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
+            conn.disconnect()
+            throw IllegalStateException(error)
+        }
+        conn.inputStream.close()
+        conn.disconnect()
+    }
+
+    override fun onDestroy() {
+        worker.shutdown()
+        super.onDestroy()
     }
 }
