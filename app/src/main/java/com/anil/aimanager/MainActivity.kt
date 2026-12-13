@@ -397,12 +397,12 @@ class MainActivity : ComponentActivity() {
                 } finally {
                     deleteGeminiVideoFile(key, uploadedFile.name)
                 }
-                val shorts = facts.height >= facts.width && facts.durationMs <= 180_000L
                 val startSec = plan.optDouble("start_sec", 0.0)
                     .toLong().coerceIn(0L, (durationSeconds - 1L).coerceAtLeast(0L))
                 var endSec = plan.optDouble("end_sec", durationSeconds.toDouble())
                     .toLong().coerceIn(startSec + 1L, durationSeconds)
                 if (endSec <= startSec) endSec = durationSeconds
+                val shorts = facts.height >= facts.width && (endSec - startSec) <= 180L
                 val title = plan.optString("title").trim()
                     .ifBlank { "Anil Roy 0.2 | Video" }.take(100)
                 val description = plan.optString("description").trim()
@@ -658,7 +658,7 @@ class MainActivity : ComponentActivity() {
             Duration seconds: ${facts.durationMs / 1000L}
             Resolution: ${facts.width}x${facts.height}
             Use actual speech and audio where available. Do not invent dialogue, events, game outcomes, people, sponsors, or claims.
-            Choose a continuous segment that best represents the visible subject. If uncertain, use the full duration.
+            Choose a continuous segment that best represents the actual video and spoken context. If uncertain, use the full duration. For square or vertical videos, a selected Shorts segment must be no longer than 180 seconds.
             Return only valid JSON with these fields:
             summary (one concise factual sentence about visible content),
             start_sec (integer), end_sec (integer),
