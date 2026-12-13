@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var brightnessSpinner: Spinner
     private lateinit var contrastSpinner: Spinner
     private lateinit var frameRateSpinner: Spinner
-    private lateinit var privacySpinner
+    private lateinit var privacySpinner: Spinner
     private lateinit var youtubeAccountText: TextView
 
     private val videoPicker = registerForActivityResult(
@@ -610,6 +610,7 @@ class MainActivity : ComponentActivity() {
             ).build()
 
         val videoEffects = mutableListOf<androidx.media3.common.Effect>()
+        val audioProcessors = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
         val rotation = when (rotateSpinner.selectedItemPosition) {
             1 -> 90f
             2 -> 180f
@@ -644,17 +645,21 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        val editedItemBuilder = EditedMediaItem.Builder(mediaItem)
-            .setEffects(Effects(emptyList(), videoEffects))
-
         val speed = speedSpinner.selectedItem.toString()
             .removeSuffix("x").toFloatOrNull() ?: 1f
         if (speed != 1f) {
-            editedItemBuilder.setSpeed(object : SpeedProvider {
+            val provider = object : SpeedProvider {
                 override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
                 override fun getSpeed(timeUs: Long): Float = speed
-            })
+            }
+            @Suppress("DEPRECATION")
+            val linkedSpeedEffects = Effects.createExperimentalSpeedChangingEffect(provider)
+            audioProcessors.add(linkedSpeedEffects.first)
+            videoEffects.add(linkedSpeedEffects.second)
         }
+
+        val editedItemBuilder = EditedMediaItem.Builder(mediaItem)
+            .setEffects(Effects(audioProcessors, videoEffects))
 
         when (frameRateSpinner.selectedItemPosition) {
             1 -> editedItemBuilder.setFrameRate(30)
