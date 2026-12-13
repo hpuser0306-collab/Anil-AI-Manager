@@ -3,6 +3,8 @@ package com.anil.aimanager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContentValues
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -10,7 +12,10 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -25,9 +30,13 @@ import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.Brightness
+import androidx.media3.effect.Contrast
 import androidx.media3.effect.Crop
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.ScaleAndRotateTransformation
@@ -67,6 +76,7 @@ class MainActivity : ComponentActivity() {
     private var trimmedVideo: File? = null
     private var thumbnailFile: File? = null
     private var signedInAccount: GoogleSignInAccount? = null
+    private var exportedVideoUri: Uri? = null
 
     private lateinit var selectedText: TextView
     private lateinit var statusText: TextView
@@ -82,7 +92,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var rotateSpinner: Spinner
     private lateinit var cropSpinner: Spinner
     private lateinit var muteSpinner: Spinner
-    private lateinit var privacySpinner: Spinner
+    private lateinit var speedSpinner: Spinner
+    private lateinit var brightnessSpinner: Spinner
+    private lateinit var contrastSpinner: Spinner
+    private lateinit var frameRateSpinner: Spinner
+    private lateinit var privacySpinner
     private lateinit var youtubeAccountText: TextView
 
     private val videoPicker = registerForActivityResult(
@@ -219,8 +233,67 @@ class MainActivity : ComponentActivity() {
         }
         page.addView(muteSpinner)
 
+        page.addView(label("Playback speed", 14f, Color.LTGRAY, true))
+        speedSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x")
+            )
+            setSelection(2)
+        }
+        page.addView(speedSpinner)
+
+        page.addView(label("Brightness", 14f, Color.LTGRAY, true))
+        brightnessSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("-0.2", "-0.1", "0.0", "+0.1", "+0.2")
+            )
+            setSelection(2)
+        }
+        page.addView(brightnessSpinner)
+
+        page.addView(label("Contrast", 14f, Color.LTGRAY, true))
+        contrastSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("-0.2", "-0.1", "0.0", "+0.1", "+0.2")
+            )
+            setSelection(2)
+        }
+        page.addView(contrastSpinner)
+
+        page.addView(label("Output frame rate (maximum)", 14f, Color.LTGRAY, true))
+        frameRateSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("Source FPS", "30 FPS max", "60 FPS max")
+            )
+        }
+        page.addView(frameRateSpinner)
+
         page.addView(button("EXPORT EDITED MP4", Color.rgb(95, 75, 175)) {
             trimVideo()
+        })
+        page.addView(button("সম্পাদিত ভিডিও খুলুন", Color.rgb(55, 90, 120)) {
+            val uri = exportedVideoUri
+            if (uri == null) {
+                status("আগে EXPORT EDITED MP4 সম্পন্ন করুন।")
+            } else {
+                try {
+                    startActivity(
+                        Intent(Intent.ACTION_VIEW)
+                            .setDataAndType(uri, "video/mp4")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    )
+                } catch (e: Exception) {
+                    status("ভিডিও খোলা যায়নি: ${e.message ?: "Gallery থেকে খুলুন"}")
+                }
+            }
         })
 
         page.addView(label("YouTube privacy", 14f, Color.LTGRAY, true))
@@ -533,6 +606,12 @@ class MainActivity : ComponentActivity() {
             3 -> videoEffects.add(Crop(-0.75f, 0.75f, -0.75f, 0.75f))
         }
 
+        val brightness = brightnessSpinner.selectedItem.toString().toFloatOrNull() ?: 0f
+        if (brightness != 0f) videoEffects.add(Brightness(brightness))
+
+        val contrast = contrastSpinner.selectedItem.toString().toFloatOrNull() ?: 0f
+        if (contrast != 0f) videoEffects.add(Contrast(contrast))
+
         val watermark = watermarkInput.text.toString().trim()
         if (watermark.isNotBlank()) {
             val watermarkBitmap = createWatermarkBitmap(watermark)
@@ -543,6 +622,21 @@ class MainActivity : ComponentActivity() {
 
         val editedItemBuilder = EditedMediaItem.Builder(mediaItem)
             .setEffects(Effects(emptyList(), videoEffects))
+
+        val speed = speedSpinner.selectedItem.toString()
+            .removeSuffix("x").toFloatOrNull() ?: 1f
+        if (speed != 1f) {
+            editedItemBuilder.setSpeed(object : SpeedProvider {
+                override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+                override fun getSpeed(timeUs: Long): Float = speed
+            })
+        }
+
+        when (frameRateSpinner.selectedItemPosition) {
+            1 -> editedItemBuilder.setFrameRate(30)
+            2 -> editedItemBuilder.setFrameRate(60)
+        }
+
         if (muteSpinner.selectedItemPosition == 1) {
             editedItemBuilder.setRemoveAudio(true)
         }
@@ -552,7 +646,12 @@ class MainActivity : ComponentActivity() {
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     trimmedVideo = output
-                    status("Export সম্পন্ন! Trim/Crop/Rotate/Watermark/Audio settings প্রয়োগ হয়েছে।")
+                    try {
+                        exportedVideoUri = saveExportToGallery(output)
+                        status("Export সম্পন্ন! Edited MP4 ফোনের Movies/Anil AI Manager ফোল্ডারে সেভ হয়েছে।")
+                    } catch (e: Exception) {
+                        status("Export সম্পন্ন, কিন্তু Gallery-তে সেভ হয়নি: ${e.message ?: "ফাইল app storage-এ আছে"}")
+                    }
                 }
 
                 override fun onError(
@@ -564,6 +663,37 @@ class MainActivity : ComponentActivity() {
                 }
             }).build()
         transformer.start(editedItem, output.absolutePath)
+    }
+
+    private fun saveExportToGallery(source: File): Uri {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            throw IllegalStateException("Gallery export-এর জন্য Android 10 বা নতুন সংস্করণ প্রয়োজন।")
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, "Anil_Edited_${System.currentTimeMillis()}.mp4")
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(
+                MediaStore.Video.Media.RELATIVE_PATH,
+                Environment.DIRECTORY_MOVIES + "/Anil AI Manager"
+            )
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        val resolver = contentResolver
+        val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw IllegalStateException("Gallery file তৈরি করা যায়নি")
+        try {
+            resolver.openOutputStream(uri, "w")?.use { output ->
+                source.inputStream().use { input -> input.copyTo(output) }
+            } ?: throw IllegalStateException("Gallery output stream পাওয়া যায়নি")
+            val ready = ContentValues().apply {
+                put(MediaStore.Video.Media.IS_PENDING, 0)
+            }
+            resolver.update(uri, ready, null, null)
+            return uri
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
     }
 
     private fun createWatermarkBitmap(text: String): Bitmap {
