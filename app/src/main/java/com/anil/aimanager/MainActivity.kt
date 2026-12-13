@@ -31,7 +31,6 @@ import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Crop
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.ScaleAndRotateTransformation
-import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
@@ -537,13 +536,8 @@ class MainActivity : ComponentActivity() {
         val watermark = watermarkInput.text.toString().trim()
         if (watermark.isNotBlank()) {
             val watermarkBitmap = createWatermarkBitmap(watermark)
-            val settings = StaticOverlaySettings.Builder()
-                .setBackgroundFrameAnchor(0.92f, -0.88f)
-                .setOverlayFrameAnchor(1f, -1f)
-                .setAlphaScale(0.82f)
-                .build()
             videoEffects.add(
-                OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(watermarkBitmap, settings)))
+                OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(watermarkBitmap)))
             )
         }
 
