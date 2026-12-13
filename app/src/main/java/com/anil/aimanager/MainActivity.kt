@@ -94,6 +94,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var trimStartInput: EditText
     private lateinit var trimEndInput: EditText
     private lateinit var watermarkInput: EditText
+    private lateinit var captionInput: EditText
+    private lateinit var captionPositionSpinner: Spinner
     private lateinit var rotateSpinner: Spinner
     private lateinit var cropSpinner: Spinner
     private lateinit var muteSpinner: Spinner
@@ -238,6 +240,20 @@ class MainActivity : ComponentActivity() {
         watermarkInput = edit("Anil Roy 0.2 (খালি রাখলে watermark হবে না)")
         watermarkInput.setText("Anil Roy 0.2")
         page.addView(watermarkInput)
+
+        page.addView(label("Text overlay / Caption (optional)", 14f, Color.LTGRAY, true))
+        captionInput = edit("ভিডিওর ওপর যে লেখা দেখাতে চান")
+        page.addView(captionInput)
+        page.addView(label("Text overlay position", 14f, Color.LTGRAY, true))
+        captionPositionSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("Top", "Center", "Bottom")
+            )
+            setSelection(2)
+        }
+        page.addView(captionPositionSpinner)
 
         page.addView(label("Original audio", 14f, Color.LTGRAY, true))
         muteSpinner = Spinner(this).apply {
@@ -652,6 +668,14 @@ class MainActivity : ComponentActivity() {
             )
         }
 
+        val caption = captionInput.text.toString().trim()
+        if (caption.isNotBlank()) {
+            val captionBitmap = createCaptionBitmap(caption, captionPositionSpinner.selectedItemPosition)
+            videoEffects.add(
+                OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(captionBitmap)))
+            )
+        }
+
         val speed = speedSpinner.selectedItem.toString()
             .removeSuffix("x").toFloatOrNull() ?: 1f
         if (speed != 1f) {
@@ -699,6 +723,57 @@ class MainActivity : ComponentActivity() {
                 }
             }).build()
         transformer.start(editedItem, output.absolutePath)
+    }
+
+    private fun createCaptionBitmap(text: String, position: Int): Bitmap {
+        val bitmap = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val lines = mutableListOf<String>()
+        var current = ""
+        for (word in text.replace("\\n", " ").split(Regex("\\s+"))) {
+            val candidate = if (current.isBlank()) word else "$current $word"
+            if (candidate.length > 25 && current.isNotBlank()) {
+                lines.add(current)
+                current = word
+            } else {
+                current = candidate
+            }
+        }
+        if (current.isNotBlank()) lines.add(current)
+        val visibleLines = lines.take(2)
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 50f
+            textAlign = Paint.Align.CENTER
+            typeface = android.graphics.Typeface.create(
+                "sans-serif-black",
+                android.graphics.Typeface.BOLD
+            )
+            setShadowLayer(4f, 1f, 2f, Color.BLACK)
+        }
+        val lineHeight = 62f
+        val boxHeight = visibleLines.size * lineHeight + 40f
+        val boxTop = when (position) {
+            0 -> 45f
+            1 -> (720f - boxHeight) / 2f
+            else -> 720f - boxHeight - 45f
+        }
+        val background = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(165, 0, 0, 0)
+        }
+        canvas.drawRoundRect(
+            90f, boxTop, 1190f, boxTop + boxHeight,
+            24f, 24f, background
+        )
+        visibleLines.forEachIndexed { index, line ->
+            canvas.drawText(
+                line.take(32),
+                640f,
+                boxTop + 52f + index * lineHeight,
+                textPaint
+            )
+        }
+        return bitmap
     }
 
     private fun saveExportToGallery(source: File): Uri {
