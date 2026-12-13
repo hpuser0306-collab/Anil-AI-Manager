@@ -2,20 +2,28 @@
 
 Native Android app (Kotlin), package: `com.anil.aimanager`.
 
-## Implemented in the current build
-- Select a video from the phone.
-- Create a 1280×720 thumbnail from a video frame with topic text.
-- Generate title, description, and tags using Gemini when a user-supplied API key is configured; otherwise generate offline template SEO.
-- Trim a video clip with AndroidX Media3 Transformer.
-- Connect a Google account with YouTube upload permission.
-- Upload the selected or trimmed video with title, description, tags, and privacy setting.
-- Attempt to set the generated thumbnail after upload.
+## Video editing controls in this build
+- Trim a selected clip by start/end time.
+- Crop presets: original, YouTube 16:9, Shorts 9:16, square 1:1.
+- Rotate: 0°, 90°, 180°, 270°.
+- Add a channel-name watermark overlay.
+- Keep or remove the original audio.
+- Export edited MP4 through AndroidX Media3 Transformer.
+- Select a video, generate a thumbnail, prepare SEO, and upload to YouTube after Google OAuth setup.
 
-## Build and downloads
-A GitHub Actions workflow builds a debug APK on each push to `main`. It publishes the APK together with the signing-certificate fingerprint needed to configure the matching Android OAuth client.
+## AI SEO
+- Gemini API key: generates title, description, and tags from the supplied topic and filename.
+- Without a key: local template SEO is generated.
+- The app does not yet watch or understand the entire video/audio for content-specific editing.
 
-## Required account setup
-See [OAUTH_SETUP.md](OAUTH_SETUP.md) for YouTube Data API v3 OAuth configuration and optional Gemini API setup.
+## Build
+GitHub Actions builds a debug APK and packages its signing fingerprint. Download the latest successful artifact from Actions.
 
-## Important limits
-This is a debug build, not a Play Store release. AI SEO uses the topic and filename, not full video/audio understanding. Video editing currently supports trimming only. Background upload after force-stop is not implemented. Google OAuth setup and any API quotas remain controlled by Google.
+## Setup
+See [OAUTH_SETUP.md](OAUTH_SETUP.md) for Google YouTube API/OAuth and optional Gemini key configuration.
+
+## Current limitations
+- This is a beginner-friendly editor foundation, not a full desktop-class timeline editor.
+- Split/multi-clip timeline, transitions, keyframes, animated captions, background-music mixing, advanced color grading, and AI scene detection are not implemented yet.
+- Export runs inside the app process; force-stopping the app can interrupt it.
+- Google API quotas and Gemini usage are not guaranteed to be unlimited or free.
