@@ -26,7 +26,15 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.Crop
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
@@ -47,6 +55,7 @@ import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.Executors
 
+@OptIn(UnstableApi::class)
 class MainActivity : ComponentActivity() {
 
     companion object {
@@ -70,6 +79,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var tagsInput: EditText
     private lateinit var trimStartInput: EditText
     private lateinit var trimEndInput: EditText
+    private lateinit var watermarkInput: EditText
+    private lateinit var rotateSpinner: Spinner
+    private lateinit var cropSpinner: Spinner
+    private lateinit var muteSpinner: Spinner
     private lateinit var privacySpinner: Spinner
     private lateinit var youtubeAccountText: TextView
 
@@ -163,13 +176,51 @@ class MainActivity : ComponentActivity() {
             status("SEO কপি হয়েছে।")
         })
 
-        page.addView(label("ঐচ্ছিক Video Trim (সেকেন্ড)", 14f, Color.LTGRAY, true))
+        page.addView(label("PRO VIDEO EDITOR", 19f, Color.WHITE, true))
+        page.addView(label("Trim • Crop • Rotate • Watermark • Mute • MP4 Export", 13f, Color.LTGRAY))
+        page.addView(label("Trim range (seconds)", 14f, Color.LTGRAY, true))
         trimStartInput = edit("শুরু: 0")
         trimStartInput.setText("0")
         page.addView(trimStartInput)
         trimEndInput = edit("শেষের সময়, যেমন 60")
         page.addView(trimEndInput)
-        page.addView(button("Trim করে MP4 বানান", Color.rgb(95, 75, 175)) {
+
+        page.addView(label("Aspect / Crop", 14f, Color.LTGRAY, true))
+        cropSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("Original", "YouTube 16:9 crop", "Shorts 9:16 crop", "Square 1:1 crop")
+            )
+        }
+        page.addView(cropSpinner)
+
+        page.addView(label("Rotate video", 14f, Color.LTGRAY, true))
+        rotateSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("0°", "90°", "180°", "270°")
+            )
+        }
+        page.addView(rotateSpinner)
+
+        page.addView(label("Watermark / channel name", 14f, Color.LTGRAY, true))
+        watermarkInput = edit("Anil Roy 0.2 (খালি রাখলে watermark হবে না)")
+        watermarkInput.setText("Anil Roy 0.2")
+        page.addView(watermarkInput)
+
+        page.addView(label("Original audio", 14f, Color.LTGRAY, true))
+        muteSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("Keep original audio", "Mute original audio")
+            )
+        }
+        page.addView(muteSpinner)
+
+        page.addView(button("EXPORT EDITED MP4", Color.rgb(95, 75, 175)) {
             trimVideo()
         })
 
@@ -461,11 +512,53 @@ class MainActivity : ComponentActivity() {
                     .setEndPositionMs(endSec * 1000L)
                     .build()
             ).build()
+
+        val videoEffects = mutableListOf<androidx.media3.common.Effect>()
+        val rotation = when (rotateSpinner.selectedItemPosition) {
+            1 -> 90f
+            2 -> 180f
+            3 -> 270f
+            else -> 0f
+        }
+        if (rotation != 0f) {
+            videoEffects.add(
+                ScaleAndRotateTransformation.Builder()
+                    .setRotationDegrees(rotation)
+                    .build()
+            )
+        }
+
+        when (cropSpinner.selectedItemPosition) {
+            1 -> videoEffects.add(Crop(-1f, 1f, -0.5625f, 0.5625f))
+            2 -> videoEffects.add(Crop(-0.3164f, 0.3164f, -1f, 1f))
+            3 -> videoEffects.add(Crop(-0.75f, 0.75f, -0.75f, 0.75f))
+        }
+
+        val watermark = watermarkInput.text.toString().trim()
+        if (watermark.isNotBlank()) {
+            val watermarkBitmap = createWatermarkBitmap(watermark)
+            val settings = StaticOverlaySettings.Builder()
+                .setBackgroundFrameAnchor(0.92f, -0.88f)
+                .setOverlayFrameAnchor(1f, -1f)
+                .setAlphaScale(0.82f)
+                .build()
+            videoEffects.add(
+                OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(watermarkBitmap, settings)))
+            )
+        }
+
+        val editedItemBuilder = EditedMediaItem.Builder(mediaItem)
+            .setEffects(Effects(emptyList(), videoEffects))
+        if (muteSpinner.selectedItemPosition == 1) {
+            editedItemBuilder.setRemoveAudio(true)
+        }
+        val editedItem = editedItemBuilder.build()
+
         val transformer = Transformer.Builder(this)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     trimmedVideo = output
-                    status("Trim সম্পন্ন। Upload হলে edited video যাবে।")
+                    status("Export সম্পন্ন! Trim/Crop/Rotate/Watermark/Audio settings প্রয়োগ হয়েছে।")
                 }
 
                 override fun onError(
@@ -476,7 +569,23 @@ class MainActivity : ComponentActivity() {
                     status("Trim error: ${exportException.message}")
                 }
             }).build()
-        transformer.start(mediaItem, output.absolutePath)
+        transformer.start(editedItem, output.absolutePath)
+    }
+
+    private fun createWatermarkBitmap(text: String): Bitmap {
+        val bitmap = Bitmap.createBitmap(1280, 180, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 54f
+            typeface = android.graphics.Typeface.create(
+                "sans-serif-medium",
+                android.graphics.Typeface.BOLD
+            )
+            setShadowLayer(5f, 2f, 2f, Color.BLACK)
+        }
+        canvas.drawText(text.take(30), 28f, 112f, paint)
+        return bitmap
     }
 
     private fun connectYouTube() {
