@@ -53,6 +53,7 @@ import androidx.media3.ui.PlayerView
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.common.api.Scope
 import org.json.JSONArray
 import org.json.JSONObject
@@ -175,90 +176,126 @@ class MainActivity : ComponentActivity() {
     private fun buildScreen() {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 24, 20, 28)
-            setBackgroundColor(Color.rgb(10, 15, 27))
+            setPadding(18, 22, 18, 30)
+            setBackgroundColor(Color.rgb(7, 12, 24))
         }
-        val scroll = ScrollView(this).apply { addView(page) }
-        page.addView(label("ANIL AI STUDIO PRO", 26f, Color.WHITE, true))
-        page.addView(label("ভিডিও দিন। AI বিশ্লেষণ করে Edit Plan, SEO ও Export করবে।", 15f, Color.LTGRAY))
-        page.addView(gap(10))
-        page.addView(button("১. ভিডিও নির্বাচন করুন", Color.rgb(35, 105, 210)) {
+        val scroll = ScrollView(this).apply {
+            clipToPadding = false
+            setPadding(0, 0, 0, 12)
+            addView(page)
+        }
+
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 4, 0, 18)
+        }
+        val mark = TextView(this).apply {
+            text = "A"
+            textSize = 37f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = rounded(Color.rgb(16, 102, 235), 20)
+            elevation = 8f
+            layoutParams = LinearLayout.LayoutParams(76, 76).apply { rightMargin = 14 }
+        }
+        hero.addView(mark)
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brand.addView(label("ANIL AI STUDIO PRO", 23f, Color.WHITE, true))
+        brand.addView(label("AI VIDEO EDITOR  •  CREATOR WORKFLOW", 10f, Color.rgb(115, 190, 255), true))
+        hero.addView(brand)
+        page.addView(hero)
+        page.addView(label("ভিডিও নির্বাচন করুন। AI নিজে বিশ্লেষণ, edit, SEO ও export করবে।", 14f, Color.rgb(190, 202, 220)))
+        page.addView(gap(14))
+
+        val sourceCard = sectionCard("01  SOURCE VIDEO", "ভিডিও নির্বাচন ও preview")
+        sourceCard.addView(button("ভিডিও নির্বাচন করুন", Color.rgb(31, 105, 225)) {
             videoPicker.launch(arrayOf("video/*"))
         })
-        selectedText = label("এখনো ভিডিও নির্বাচন করা হয়নি", 14f, Color.WHITE)
-        page.addView(selectedText)
-
+        selectedText = label("এখনো ভিডিও নির্বাচন করা হয়নি", 13f, Color.rgb(202, 214, 232))
+        sourceCard.addView(selectedText)
         previewPlayerView = PlayerView(this).apply {
             useController = true
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 220
-            ).apply { topMargin = 8; bottomMargin = 12 }
+                ViewGroup.LayoutParams.MATCH_PARENT, 205
+            ).apply { topMargin = 10; bottomMargin = 4 }
+            setBackgroundColor(Color.BLACK)
         }
-        page.addView(previewPlayerView)
-        page.addView(label("ভিডিওর বিষয় (ঐচ্ছিক)", 14f, Color.LTGRAY, true))
-        topicInput = edit("যেমন: Free Fire gameplay — AI দৃশ্য দেখে বিষয় বুঝবে")
-        page.addView(topicInput)
-        page.addView(label("Gemini API Key", 14f, Color.LTGRAY, true))
-        geminiKeyInput = edit("ভিডিও AI analysis চালাতে API key দিন")
+        sourceCard.addView(previewPlayerView)
+        page.addView(sourceCard)
+
+        val aiCard = sectionCard("02  AI AUTO STUDIO", "AI scene analysis • Long/Shorts • Editing • SEO")
+        aiCard.addView(label("ভিডিওর বিষয় (ঐচ্ছিক)", 12f, Color.rgb(170, 188, 211), true))
+        topicInput = edit("যেমন: Free Fire gameplay")
+        aiCard.addView(topicInput)
+        aiCard.addView(label("Gemini API Key", 12f, Color.rgb(170, 188, 211), true))
+        geminiKeyInput = edit("Gemini API key এখানে paste করুন")
         geminiKeyInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        page.addView(geminiKeyInput)
-        page.addView(button("Gemini API Key পরীক্ষা করুন", Color.rgb(55, 90, 120)) {
+        aiCard.addView(geminiKeyInput)
+        aiCard.addView(button("Gemini API Key পরীক্ষা করুন", Color.rgb(45, 72, 105)) {
             testGeminiApiKey()
         })
-        autoEditButton = button("২. AI AUTO EDIT + LONG/SHORTS + SEO", Color.rgb(0, 145, 110)) {
+        autoEditButton = button("AI AUTO EDIT  •  START", Color.rgb(0, 155, 119)) {
             runAiAutoEdit()
         }
-        page.addView(autoEditButton)
+        aiCard.addView(autoEditButton)
         workflowSummary = label(
-            "AI workflow: video frames → Long/Shorts detection → edit plan → SEO → MP4 export.",
-            14f, Color.rgb(170, 220, 195)
+            "WORKFLOW  •  Video scan → Long/Shorts detection → AI edit plan → SEO → MP4 export",
+            12f, Color.rgb(135, 224, 190)
         )
-        page.addView(workflowSummary)
+        aiCard.addView(workflowSummary)
+        page.addView(aiCard)
 
-        metadataPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        metadataPanel = sectionCard("03  AI GENERATED DETAILS", "Review metadata before upload").apply {
             visibility = View.GONE
         }
-        metadataPanel.addView(label("AI-generated YouTube title — upload-এর আগে দেখে নিন", 14f, Color.LTGRAY, true))
+        metadataPanel.addView(label("YouTube Title", 12f, Color.rgb(170, 188, 211), true))
         titleInput = edit("YouTube title")
         metadataPanel.addView(titleInput)
-        metadataPanel.addView(label("Description", 14f, Color.LTGRAY, true))
+        metadataPanel.addView(label("Description", 12f, Color.rgb(170, 188, 211), true))
         descriptionInput = edit("YouTube description", multiline = true)
         metadataPanel.addView(descriptionInput)
-        metadataPanel.addView(label("Tags", 14f, Color.LTGRAY, true))
+        metadataPanel.addView(label("Tags", 12f, Color.rgb(170, 188, 211), true))
         tagsInput = edit("Comma-separated tags")
         metadataPanel.addView(tagsInput)
         thumbnailPreview = thumbnailPreview()
         metadataPanel.addView(thumbnailPreview)
         page.addView(metadataPanel)
 
-        page.addView(label("YouTube privacy — Private ডিফল্ট", 14f, Color.LTGRAY, true))
+        val youtubeCard = sectionCard("04  YOUTUBE PUBLISH", "Channel • privacy • upload")
+        youtubeCard.addView(label("Upload privacy", 12f, Color.rgb(170, 188, 211), true))
         privacySpinner = makeSpinner(listOf("Private", "Unlisted", "Public"), 0)
-        page.addView(privacySpinner)
-        youtubeAccountText = label("YouTube: সংযুক্ত নয়", 14f, Color.WHITE)
-        page.addView(youtubeAccountText)
-        page.addView(button("৩. YouTube account Connect", Color.rgb(180, 85, 35)) {
+        youtubeCard.addView(privacySpinner)
+        youtubeAccountText = label("●  YouTube: Not connected", 13f, Color.rgb(255, 204, 130), true)
+        youtubeCard.addView(youtubeAccountText)
+        youtubeCard.addView(button("Google / YouTube account Connect", Color.rgb(177, 83, 39)) {
             connectYouTube()
         })
-        page.addView(button("Channel Dashboard + Latest Videos", Color.rgb(45, 105, 135)) {
+        youtubeCard.addView(button("Google Play Services পরীক্ষা / Update", Color.rgb(45, 72, 105)) {
+            checkGooglePlayServices()
+        })
+        youtubeCard.addView(button("Channel Dashboard + Latest Videos", Color.rgb(34, 103, 133)) {
             loadYouTubeDashboard()
         })
-        channelDashboardText = label("Channel Dashboard এখনো load হয়নি।", 13f, Color.LTGRAY)
-        page.addView(channelDashboardText)
-        uploadButton = button("৪. AI-EDITED VIDEO REVIEW করে UPLOAD", Color.rgb(195, 45, 65)) {
+        channelDashboardText = label("Channel Dashboard এখনো load হয়নি।", 12f, Color.rgb(190, 202, 220))
+        youtubeCard.addView(channelDashboardText)
+        uploadButton = button("REVIEWED VIDEO  •  UPLOAD TO YOUTUBE", Color.rgb(190, 48, 67)) {
             uploadToYouTube()
         }.apply { visibility = View.GONE }
-        page.addView(uploadButton)
+        youtubeCard.addView(uploadButton)
+        page.addView(youtubeCard)
 
-        statusText = label("Ready — প্রথমে ভিডিও নির্বাচন করুন।", 14f, Color.rgb(150, 220, 180))
-        page.addView(gap(8))
-        page.addView(statusText)
+        val statusCard = sectionCard("SYSTEM STATUS", "Live workflow feedback")
+        statusText = label("Ready — প্রথমে ভিডিও নির্বাচন করুন।", 13f, Color.rgb(140, 231, 188), true)
+        statusCard.addView(statusText)
+        page.addView(statusCard)
         page.addView(label(
-            "সম্পূর্ণ ভিডিও ও audio Gemini-তে analysis-এর জন্য পাঠানো হবে; analysis শেষে cloud copy delete হবে। Upload আপনার অনুমোদনের পর হবে; Public নিজে নির্বাচন না করলে ভিডিও Private থাকবে।",
-            12f, Color.LTGRAY
+            "নিরাপত্তা: Gemini analysis শেষে cloud video copy delete হবে। YouTube upload তোমার অনুমোদনের পর হবে। Privacy ডিফল্ট Private।",
+            11f, Color.rgb(132, 146, 168)
         ))
 
-        // AI controls the internal render settings; they are not shown as manual tools.
+        // Internal render controls stay hidden; AI chooses their values.
         trimStartInput = edit("0")
         trimEndInput = edit("0")
         watermarkInput = edit("Anil Roy 0.2").apply { setText("Anil Roy 0.2") }
@@ -274,6 +311,28 @@ class MainActivity : ComponentActivity() {
         setContentView(scroll)
     }
 
+    private fun rounded(color: Int, radiusDp: Int): android.graphics.drawable.GradientDrawable =
+        android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radiusDp * resources.displayMetrics.density
+        }
+
+    private fun sectionCard(title: String, subtitle: String): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16, 14, 16, 16)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.rgb(17, 26, 43))
+                cornerRadius = 18 * resources.displayMetrics.density
+                setStroke((1 * resources.displayMetrics.density).toInt(), Color.rgb(38, 58, 86))
+            }
+            elevation = 3f
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 14 }
+            addView(label(title, 12f, Color.rgb(105, 183, 255), true))
+            addView(label(subtitle, 11f, Color.rgb(145, 161, 184)))
+        }
     private fun makeSpinner(options: List<String>, selected: Int = 0): Spinner =
         Spinner(this).apply {
             val spinnerAdapter = object : ArrayAdapter<String>(
@@ -299,7 +358,7 @@ class MainActivity : ComponentActivity() {
             }
             spinnerAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
             adapter = spinnerAdapter
-            setBackgroundColor(Color.rgb(35, 43, 59))
+            background = rounded(Color.rgb(31, 42, 61), 12)
             setSelection(selected)
         }
 
@@ -346,7 +405,16 @@ class MainActivity : ComponentActivity() {
         Button(this).apply {
             this.text = text
             setTextColor(Color.WHITE)
-            setBackgroundColor(color)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(color)
+                cornerRadius = 14 * resources.displayMetrics.density
+            }
+            isAllCaps = false
+            textSize = 14f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            minHeight = 54
+            elevation = 2f
+            setPadding(18, 12, 18, 12)
             setOnClickListener { action() }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
