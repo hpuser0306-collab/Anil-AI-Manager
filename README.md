@@ -43,3 +43,14 @@ GitHub Actions builds a debug APK and includes its signing fingerprint. The work
 ## Setup
 
 See [OAUTH_SETUP.md](OAUTH_SETUP.md) for API keys, Google Cloud and YouTube OAuth setup.
+
+
+## v0.7.1 — API availability and authorization resilience
+
+- Gemini model discovery returns all currently listed supported Flash models in this fallback order: Gemini 3.5 Flash-Lite, Gemini 3.6 Flash, then Gemini 3.8 Flash.
+- Gemini image-capability testing and full-video analysis share one retry/fallback service.
+- Transient Gemini HTTP 408/429/500/502/503/504 and network I/O errors receive exponential-backoff retries, then the next available model is tried.
+- Full-video generation timeout is 120 seconds.
+- HTTP 503 and 429 now show concise guidance instead of raw JSON.
+- YouTube authorization retries Google Play Services Error 7/8 up to three times with increasing delays. Error 8 is distinguished from OAuth SHA-1 mismatch (Error 10).
+- External Google service availability cannot be guaranteed by app code.
