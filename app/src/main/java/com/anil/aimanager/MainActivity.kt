@@ -229,6 +229,11 @@ class MainActivity : ComponentActivity() {
         page.addView(button("৩. YouTube account Connect", Color.rgb(180, 85, 35)) {
             connectYouTube()
         })
+        page.addView(button("Channel Dashboard + Latest Videos", Color.rgb(45, 105, 135)) {
+            loadYouTubeDashboard()
+        })
+        channelDashboardText = label("Channel Dashboard এখনো load হয়নি।", 13f, Color.LTGRAY)
+        page.addView(channelDashboardText)
         uploadButton = button("৪. AI-EDITED VIDEO REVIEW করে UPLOAD", Color.rgb(195, 45, 65)) {
             uploadToYouTube()
         }.apply { visibility = View.GONE }
