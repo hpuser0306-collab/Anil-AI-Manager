@@ -2,7 +2,7 @@
 
 Native Android app (Kotlin), package: `com.anil.aimanager`.
 
-## AI workflow (v0.5.2)
+## AI workflow (v0.5.3)
 
 1. Select one source video.
 2. Upload the complete video to Gemini Files API for visual and available audio understanding.
@@ -14,8 +14,9 @@ Native Android app (Kotlin), package: `com.anil.aimanager`.
 
 ## Connection diagnostics
 
-- Includes an independent **Gemini API Key** test with model discovery and HTTP error details.
-- Uses Google Play services AuthorizationClient for YouTube OAuth scopes instead of deprecated GoogleSignIn / GoogleAuthUtil.
+- Includes Gemini API key normalization and a dedicated key test with model discovery and HTTP error details.
+- Sends Gemini API keys in request headers rather than URLs.
+- Uses Google Play services AuthorizationClient 22.0.0 for YouTube OAuth scopes and checks granted permissions.
 - Verifies an authenticated YouTube channel after permission is granted.
 - Includes channel dashboard/latest uploads and reviewed upload controls.
 - See [OAUTH_SETUP.md](OAUTH_SETUP.md) for Google Cloud configuration and troubleshooting.
