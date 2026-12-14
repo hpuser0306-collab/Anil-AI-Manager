@@ -245,6 +245,7 @@ class MainActivity : ComponentActivity() {
         val youtubeCard = sectionCard("03  YOUTUBE CHANNEL", "একবার Google account connect করুন")
         youtubeAccountText = label("●  YouTube: Not connected", 14f, Color.rgb(255, 204, 130), true); youtubeCard.addView(youtubeAccountText)
         youtubeCard.addView(button("Google / YouTube Connect", Color.rgb(177, 83, 39)) { connectYouTube() })
+        youtubeCard.addView(button("Google Play Services পরীক্ষা / Update", Color.rgb(45, 72, 105)) { checkGooglePlayServices() })
         youtubeCard.addView(button("Channel Dashboard + Latest Videos", Color.rgb(34, 103, 133)) { loadYouTubeDashboard() })
         channelDashboardText = label("Channel dashboard এখনো load হয়নি।", 12f, Color.rgb(190, 202, 220)); youtubeCard.addView(channelDashboardText)
         privacySpinner = makeSpinner(listOf("Private"), 0).apply { visibility = View.GONE }
@@ -675,8 +676,9 @@ class MainActivity : ComponentActivity() {
         worker.execute {
             try {
                 val model = findGeminiVideoModel(key)
+                verifyGeminiTextGeneration(key, model)
                 getSharedPreferences("anil_ai_private_prefs", Context.MODE_PRIVATE).edit().putString("gemini_api_key", key).apply()
-                status("Gemini API Key valid। $model — Key এই app-এর private storage-এ সেভ হয়েছে।")
+                status("Gemini API ও model test সফল। $model — Key app-এর private storage-এ সেভ হয়েছে।")
             } catch (e: Exception) {
                 status("Gemini API Key test failed: ${e.message ?: "API key, quota ও internet পরীক্ষা করুন"}")
             }
@@ -704,7 +706,7 @@ class MainActivity : ComponentActivity() {
 
         val models = JSONObject(body).optJSONArray("models")
             ?: throw IllegalStateException("Google API model list দেয়নি।")
-        val supported = mutableListOf<String>()
+        val supported = mutableSetOf<String>()
         for (i in 0 until models.length()) {
             val item = models.getJSONObject(i)
             val methods = item.optJSONArray("supportedGenerationMethods") ?: JSONArray()
@@ -714,32 +716,65 @@ class MainActivity : ComponentActivity() {
             }
             val name = item.optString("name")
             val lower = name.lowercase(Locale.ROOT)
-            // TTS/audio-generation models may expose generateContent but do not accept
-            // the video fileData input used by this editor. Exclude non-vision families.
+            val isCurrentFlash = lower.startsWith("models/gemini-") &&
+                lower.contains("flash") &&
+                (lower.contains("3.5") || lower.contains("3.8") || lower.contains("3.7") || lower.contains("3.1") || lower.contains("3-flash"))
             val excluded = listOf("tts", "text-to-speech", "audio", "embedding", "aqa",
                 "image-generation", "imagen", "veo", "live", "robotics")
                 .any { lower.contains(it) }
-            val isGeminiFlash = lower.startsWith("models/gemini-") &&
-                lower.contains("flash") &&
-                (lower.contains("2.5") || lower.contains("2.0") || lower.contains("3"))
-            if (canGenerate && isGeminiFlash && !excluded) supported.add(name)
+            if (canGenerate && isCurrentFlash && !excluded) supported.add(name)
         }
 
-        // Prefer the stable multimodal Flash model; never select the TTS preview model.
+        // Gemini 2.5 Flash was retired for new projects. Prefer the current model explicitly
+        // recommended by Google for new projects; use only model IDs returned by this API key.
         val preferred = listOf(
-            "models/gemini-2.5-flash",
-            "models/gemini-2.0-flash",
+            "models/gemini-3.5-flash-lite",
+            "models/gemini-3.8-flash",
+            "models/gemini-3.5-flash",
+            "models/gemini-3.7-flash",
+            "models/gemini-3.1-flash-lite",
             "models/gemini-3-flash-preview"
         )
-        for (candidate in preferred) {
-            if (supported.contains(candidate)) return candidate
-        }
-        return supported.firstOrNull { it.contains("gemini-2.5-flash", true) }
+        return preferred.firstOrNull { supported.contains(it) }
+            ?: supported.firstOrNull { it.contains("gemini-3.5-flash-lite", true) }
+            ?: supported.firstOrNull { it.contains("gemini-3.8-flash", true) }
+            ?: supported.firstOrNull { it.contains("gemini-3.5-flash", true) }
+            ?: supported.firstOrNull { it.contains("gemini-3.7-flash", true) }
+            ?: supported.firstOrNull { it.contains("gemini-3.1-flash", true) }
             ?: supported.firstOrNull { it.contains("gemini-3-flash", true) }
-            ?: supported.firstOrNull { it.contains("gemini-2.0-flash", true) }
             ?: throw IllegalStateException(
-                "Key valid, কিন্তু video/image input সমর্থনকারী Gemini Flash model পাওয়া যায়নি। Google AI Studio-তে model access ও API quota পরীক্ষা করুন।"
+                "এই API Key-তে নতুন video-capable Gemini 3 Flash model পাওয়া যায়নি। Google AI Studio-তে gemini-3.5-flash-lite বা gemini-3.8-flash access ও quota পরীক্ষা করুন।"
             )
+    }
+
+    private fun verifyGeminiTextGeneration(apiKey: String, model: String) {
+        val body = JSONObject()
+            .put("contents", JSONArray().put(
+                JSONObject().put("parts", JSONArray().put(
+                    JSONObject().put("text", "Reply with exactly OK.")
+                ))
+            ))
+            .put("generationConfig", JSONObject().put("maxOutputTokens", 8))
+        val connection = (URL("https://generativelanguage.googleapis.com/v1beta/$model:generateContent")
+            .openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 20000
+            readTimeout = 30000
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("x-goog-api-key", apiKey)
+        }
+        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val resultCode = connection.responseCode
+        val resultBody = (if (resultCode in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() } ?: ""
+        connection.disconnect()
+        if (resultCode !in 200..299) {
+            val detail = try {
+                JSONObject(resultBody).optJSONObject("error")?.optString("message").orEmpty()
+            } catch (_: Exception) { resultBody.take(250) }
+            throw IllegalStateException("Model $model HTTP $resultCode: ${detail.ifBlank { resultBody.take(250) }}")
+        }
     }
 
     private fun generateGeminiAutoEditPlan(
@@ -1247,7 +1282,7 @@ class MainActivity : ComponentActivity() {
             packageManager.getPackageInfo("com.google.android.gms", 0).versionName ?: "unknown"
         } catch (_: Exception) { "not installed" }
         if (result == com.google.android.gms.common.ConnectionResult.SUCCESS) {
-            status("Google Play Services OK • version $version. যদি OAuth error 8 থাকে, ফোন restart করে Google account ও Play Services update দিয়ে আবার Connect করুন।")
+            status("Google Play Services OK • version $version. এখন Google / YouTube Connect আবার চেষ্টা করুন। Error 8 থাকলে Google account sync ও Play Services update পরীক্ষা করে ফোন restart দিন।")
         } else {
             status("Google Play Services সমস্যা: ${availability.getErrorString(result)} (code $result) • version $version")
             if (availability.isUserResolvableError(result)) {
