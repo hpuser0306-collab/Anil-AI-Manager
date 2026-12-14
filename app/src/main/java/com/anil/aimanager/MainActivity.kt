@@ -1,5 +1,6 @@
 package com.anil.aimanager
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -29,6 +30,7 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -48,11 +50,8 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import com.google.android.gms.auth.GoogleAuthUtil
-import com.google.android.gms.auth.UserRecoverableAuthException
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.auth.api.signin.GoogleSignInOptions
-import com.google.android.gms.auth.api.signin.GoogleSignInAccount
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.Scope
 import org.json.JSONArray
@@ -71,14 +70,13 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
         private const val YOUTUBE_READ_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
-        private const val REQUEST_AUTH_RESOLUTION = 701
     }
 
     private val worker = Executors.newSingleThreadExecutor()
     private var selectedVideo: Uri? = null
     private var trimmedVideo: File? = null
     private var thumbnailFile: File? = null
-    private var signedInAccount: GoogleSignInAccount? = null
+    private var youtubeAccessToken: String? = null
     private var exportedVideoUri: Uri? = null
     private var previewPlayer: ExoPlayer? = null
 
@@ -134,26 +132,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val signInLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
+    private val youtubeAuthorizationLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        try {
-            val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
-            signedInAccount = task.getResult(ApiException::class.java)
-            youtubeAccountText.text = "YouTube: ${signedInAccount?.email ?: "Connected"}"
-            status("YouTube account সংযুক্ত হয়েছে।")
-        } catch (e: Exception) {
-            status("YouTube সংযোগ হয়নি: ${e.message ?: "আবার চেষ্টা করুন"}")
+        if (result.resultCode != Activity.RESULT_OK || result.data == null) {
+            status("YouTube permission অনুমোদন করা হয়নি। Connect আবার চাপুন।")
+        } else {
+            try {
+                val authResult = Identity.getAuthorizationClient(this)
+                    .getAuthorizationResultFromIntent(result.data!!)
+                val token = authResult.accessToken
+                if (token.isNullOrBlank()) {
+                    status("Google permission ফিরেছে, কিন্তু access token পাওয়া যায়নি। আবার Connect চাপুন।")
+                } else {
+                    youtubeAccessToken = token
+                    verifyYouTubeConnection(token)
+                }
+            } catch (e: ApiException) {
+                status("Google authorization error ${e.statusCode}: ${e.message ?: "আবার চেষ্টা করুন"}")
+            } catch (e: Exception) {
+                status("YouTube permission result error: ${e.message ?: "আবার চেষ্টা করুন"}")
+            }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        signedInAccount = GoogleSignIn.getLastSignedInAccount(this)
         buildScreen()
-        signedInAccount?.let {
-            youtubeAccountText.text = "YouTube: ${it.email ?: "Connected"}"
-        }
     }
 
     private fun buildScreen() {
@@ -186,6 +191,9 @@ class MainActivity : ComponentActivity() {
         geminiKeyInput = edit("ভিডিও AI analysis চালাতে API key দিন")
         geminiKeyInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         page.addView(geminiKeyInput)
+        page.addView(button("Gemini API Key পরীক্ষা করুন", Color.rgb(55, 90, 120)) {
+            testGeminiApiKey()
+        })
         autoEditButton = button("২. AI AUTO EDIT + LONG/SHORTS + SEO", Color.rgb(0, 145, 110)) {
             runAiAutoEdit()
         }
@@ -611,6 +619,64 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun testGeminiApiKey() {
+        val key = geminiKeyInput.text.toString().trim()
+        if (key.isBlank()) {
+            status("Gemini API Key field-এ key দিন।")
+            return
+        }
+        status("Gemini API Key পরীক্ষা হচ্ছে...")
+        worker.execute {
+            try {
+                val model = findGeminiVideoModel(key)
+                status("Gemini API Key valid। Supported video model: $model")
+            } catch (e: Exception) {
+                status("Gemini API Key test failed: \${e.message ?: "API key, quota ও internet পরীক্ষা করুন"}")
+            }
+        }
+    }
+
+    private fun findGeminiVideoModel(apiKey: String): String {
+        val key = URLEncoder.encode(apiKey, "UTF-8")
+        val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models?key=$key")
+            .openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 20000
+            readTimeout = 25000
+        }
+        val code = connection.responseCode
+        val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() } ?: ""
+        connection.disconnect()
+        if (code !in 200..299) {
+            val detail = try {
+                JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
+            } catch (_: Exception) { body.take(300) }
+            throw IllegalStateException("Gemini API HTTP $code: \${detail.ifBlank { body.take(300) }}")
+        }
+        val models = JSONObject(body).optJSONArray("models")
+            ?: throw IllegalStateException("Google API model list দেয়নি।")
+        val supported = mutableListOf<String>()
+        for (i in 0 until models.length()) {
+            val item = models.getJSONObject(i)
+            val methods = item.optJSONArray("supportedGenerationMethods") ?: JSONArray()
+            var canGenerate = false
+            for (j in 0 until methods.length()) {
+                if (methods.optString(j) == "generateContent") canGenerate = true
+            }
+            val name = item.optString("name")
+            if (canGenerate && name.startsWith("models/") &&
+                (name.contains("gemini-3", true) || name.contains("gemini-2.5", true))) {
+                supported.add(name)
+            }
+        }
+        return supported.firstOrNull { it.contains("flash", true) }
+            ?: supported.firstOrNull { it.contains("pro", true) }
+            ?: throw IllegalStateException(
+                "Key valid, কিন্তু এই project-এ video-capable Gemini 2.5/3 model দেখা যাচ্ছে না। Google AI Studio-তে model access ও API quota পরীক্ষা করুন।"
+            )
+    }
+
     private fun generateGeminiAutoEditPlan(
         apiKey: String,
         topic: String,
@@ -620,35 +686,7 @@ class MainActivity : ComponentActivity() {
         videoMimeType: String
     ): JSONObject {
         val key = URLEncoder.encode(apiKey, "UTF-8")
-        val listUrl = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$key")
-        val listConn = (listUrl.openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 20000
-            readTimeout = 20000
-        }
-        val listCode = listConn.responseCode
-        val listStream = if (listCode in 200..299) listConn.inputStream else listConn.errorStream
-        val listBody = listStream?.bufferedReader()?.use { it.readText() } ?: ""
-        listConn.disconnect()
-        if (listCode !in 200..299) throw IllegalStateException("Gemini model API error HTTP $listCode")
-        val models = JSONObject(listBody).optJSONArray("models")
-            ?: throw IllegalStateException("Gemini model list পাওয়া যায়নি")
-        val candidates = mutableListOf<String>()
-        for (i in 0 until models.length()) {
-            val model = models.getJSONObject(i)
-            val methods = model.optJSONArray("supportedGenerationMethods") ?: JSONArray()
-            var supports = false
-            for (j in 0 until methods.length()) {
-                if (methods.optString(j) == "generateContent") supports = true
-            }
-            val name = model.optString("name")
-            if (supports && name.startsWith("models/")) candidates.add(name)
-        }
-        val videoModels = candidates.filter {
-            it.contains("gemini-3", true) || it.contains("gemini-2.5", true)
-        }
-        val model = videoModels.firstOrNull { it.contains("flash", true) }
-            ?: throw IllegalStateException("এই API key-তে video-understanding supported Gemini 2.5/3 Flash model নেই")
+        val model = findGeminiVideoModel(apiKey)
 
         val prompt = """
             You are the visual editor and YouTube metadata strategist for Anil Roy 0.2.
@@ -1056,28 +1094,95 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun connectYouTube() {
-        val options = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-            .requestEmail()
-            .requestScopes(Scope(YOUTUBE_SCOPE), Scope(YOUTUBE_READ_SCOPE))
+        status("Google-এর YouTube upload ও channel permission চাওয়া হচ্ছে...")
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(
+                listOf(
+                    Scope(YOUTUBE_SCOPE),
+                    Scope(YOUTUBE_READ_SCOPE)
+                )
+            )
             .build()
-        signInLauncher.launch(GoogleSignIn.getClient(this, options).signInIntent)
+
+        Identity.getAuthorizationClient(this)
+            .authorize(request)
+            .addOnSuccessListener { authorizationResult ->
+                if (authorizationResult.hasResolution()) {
+                    val pendingIntent = authorizationResult.pendingIntent
+                    if (pendingIntent == null) {
+                        status("Google permission screen খোলা যায়নি। Play Services update করে আবার চেষ্টা করুন।")
+                    } else {
+                        try {
+                            youtubeAuthorizationLauncher.launch(
+                                IntentSenderRequest.Builder(pendingIntent.intentSender).build()
+                            )
+                        } catch (e: Exception) {
+                            status("Google permission screen চালু হয়নি: \${e.message ?: "আবার চেষ্টা করুন"}")
+                        }
+                    }
+                } else {
+                    val token = authorizationResult.accessToken
+                    if (token.isNullOrBlank()) {
+                        status("Google access token দেয়নি। Connect আবার চাপুন।")
+                    } else {
+                        youtubeAccessToken = token
+                        verifyYouTubeConnection(token)
+                    }
+                }
+            }
+            .addOnFailureListener { error ->
+                status("YouTube authorization failed: \${googleAuthError(error)}")
+            }
+    }
+
+    private fun verifyYouTubeConnection(token: String) {
+        status("YouTube API connection পরীক্ষা হচ্ছে...")
+        worker.execute {
+            try {
+                val response = requestYouTubeJson(
+                    "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true",
+                    token
+                )
+                val items = response.optJSONArray("items")
+                    ?: throw IllegalStateException("YouTube channel response পাওয়া যায়নি।")
+                if (items.length() == 0) {
+                    throw IllegalStateException("এই Google account-এ YouTube channel পাওয়া যায়নি।")
+                }
+                val channelName = items.getJSONObject(0)
+                    .optJSONObject("snippet")?.optString("title").orEmpty()
+                runOnUiThread {
+                    youtubeAccountText.text = "YouTube: Connected — \${channelName.ifBlank { "Channel verified" }}"
+                    status("YouTube account এবং API permission সফলভাবে connected হয়েছে।")
+                }
+            } catch (e: Exception) {
+                youtubeAccessToken = null
+                status("YouTube API check failed: \${e.message ?: "Google Cloud setup পরীক্ষা করুন"}")
+            }
+        }
+    }
+
+    private fun googleAuthError(error: Exception): String {
+        val message = error.message.orEmpty()
+        val apiException = error as? ApiException
+        return when (apiException?.statusCode) {
+            10 -> "DEVELOPER_ERROR (10)। Package name ও এই APK-এর SHA1 Google Cloud Android OAuth client-এ মিলিয়ে নিন।"
+            7 -> "NETWORK_ERROR (7)। Internet connection পরীক্ষা করুন।"
+            8 -> "INTERNAL_ERROR (8)। Google Play Services update করে আবার চেষ্টা করুন।"
+            13 -> "ERROR (13): \${message.ifBlank { "Google authorization ব্যর্থ হয়েছে" }}"
+            12501 -> "SIGN_IN_CANCELLED (12501)। Permission flow বাতিল হয়েছে।"
+            else -> "\${apiException?.statusCode?.let { "Code $it — " }.orEmpty()}\${message.ifBlank { "Google OAuth configuration পরীক্ষা করুন" }}"
+        }
     }
 
     private fun loadYouTubeDashboard() {
-        val account = signedInAccount ?: GoogleSignIn.getLastSignedInAccount(this)
-        if (account?.account == null) {
-            status("আগে YouTube account Connect করুন।")
+        val token = youtubeAccessToken
+        if (token.isNullOrBlank()) {
+            status("আগে YouTube Connect করে permission অনুমোদন করুন।")
             return
         }
         status("YouTube Channel Dashboard load হচ্ছে...")
         worker.execute {
             try {
-                @Suppress("DEPRECATION")
-                val token = GoogleAuthUtil.getToken(
-                    this,
-                    account.account!!,
-                    "oauth2:$YOUTUBE_SCOPE $YOUTUBE_READ_SCOPE"
-                )
                 val channelJson = requestYouTubeJson(
                     "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,contentDetails&mine=true",
                     token
@@ -1129,14 +1234,8 @@ class MainActivity : ComponentActivity() {
                     channelDashboardText.text = dashboard.toString()
                     status("Channel dashboard update হয়েছে।")
                 }
-            } catch (e: UserRecoverableAuthException) {
-                runOnUiThread {
-                    val intent = e.intent
-                    if (intent != null) startActivityForResult(intent, REQUEST_AUTH_RESOLUTION)
-                    status("YouTube Read-only permission অনুমোদন করুন, তারপর Dashboard চাপুন।")
-                }
             } catch (e: Exception) {
-                status("Dashboard load হয়নি: ${e.message ?: "আবার account Connect করুন"}")
+                status("Dashboard load হয়নি: \${e.message ?: "আবার Connect করুন"}")
             }
         }
     }
@@ -1175,9 +1274,9 @@ class MainActivity : ComponentActivity() {
             status("AI-generated title review করুন।")
             return
         }
-        val account = signedInAccount ?: GoogleSignIn.getLastSignedInAccount(this)
-        if (account?.account == null) {
-            status("আগে YouTube account Connect করুন।")
+        val token = youtubeAccessToken
+        if (token.isNullOrBlank()) {
+            status("আগে YouTube Connect করে permission অনুমোদন করুন।")
             return
         }
         val tags = tagsInput.text.toString().split(",").map { it.trim() }.filter { it.isNotBlank() }.take(20)
@@ -1189,12 +1288,6 @@ class MainActivity : ComponentActivity() {
         status("YouTube authorization ও upload শুরু হচ্ছে...")
         worker.execute {
             try {
-                @Suppress("DEPRECATION")
-                val token = GoogleAuthUtil.getToken(
-                    this,
-                    account.account!!,
-                    "oauth2:$YOUTUBE_SCOPE"
-                )
                 val uploadFile = trimmedVideo
                 val videoId = uploadVideoResumable(
                     token = token,
@@ -1216,18 +1309,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 status("Upload সফল! Video ID: $videoId.$thumbnailStatus")
-            } catch (e: UserRecoverableAuthException) {
-                runOnUiThread {
-                    val permissionIntent = e.intent
-                    if (permissionIntent != null) {
-                        startActivityForResult(permissionIntent, REQUEST_AUTH_RESOLUTION)
-                    } else {
-                        status("Google permission পাওয়া যায়নি; YouTube account আবার Connect করুন।")
-                    }
-                }
-                status("Google permission অনুমোদন করুন, তারপর Upload চাপুন।")
             } catch (e: Exception) {
-                status("Upload হয়নি: ${e.message ?: "আবার চেষ্টা করুন"}")
+                val message = e.message ?: "আবার চেষ্টা করুন"
+                if (message.contains("HTTP 401") || message.contains("invalidCredentials", true)) {
+                    youtubeAccessToken = null
+                    status("YouTube access token মেয়াদ শেষ। Connect আবার চাপুন।")
+                } else {
+                    status("Upload হয়নি: $message")
+                }
             }
         }
     }
