@@ -1267,7 +1267,7 @@ class MainActivity : ComponentActivity() {
         return when (apiException?.statusCode) {
             10 -> "DEVELOPER_ERROR (10)। Package name ও এই APK-এর SHA1 Google Cloud Android OAuth client-এ মিলিয়ে নিন।"
             7 -> "NETWORK_ERROR (7)। Internet connection পরীক্ষা করুন।"
-            8 -> "INTERNAL_ERROR (8)। Google Play Services update করে আবার চেষ্টা করুন।"
+            8 -> "INTERNAL_ERROR (8)। Google Play Services internal failure। Play Services পরীক্ষা/Update করুন, Google account sync দেখুন, ফোন restart করে আবার Connect করুন। শুধু APK code বদলে নিশ্চিত fix সম্ভব নয়."
             13 -> "ERROR (13): ${message.ifBlank { "Google authorization ব্যর্থ হয়েছে" }}"
             12501 -> "SIGN_IN_CANCELLED (12501)। Permission flow বাতিল হয়েছে।"
             else -> "${apiException?.statusCode?.let { "Code $it — " }.orEmpty()}${message.ifBlank { "Google OAuth configuration পরীক্ষা করুন" }}"
