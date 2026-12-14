@@ -111,3 +111,11 @@ The app cannot create or repair the OAuth client inside your Google Cloud projec
 - **Upload rejected:** check channel status, API quota, video restrictions, and the exact YouTube API response.
 
 No app can promise zero errors across every phone, Google account, API quota, video codec, and network. This build must still be tested on the actual phone and with the user's own Google Cloud OAuth configuration.
+
+
+## v0.7.1 troubleshooting
+
+- Gemini tries current supported Flash models in this order: Gemini 3.5 Flash-Lite, Gemini 3.6 Flash, then Gemini 3.8 Flash.
+- Gemini HTTP 503 means temporary service overload. The app retries with exponential backoff, then tries the next available model.
+- HTTP 429 can indicate a project quota/rate limit; check the Google AI Studio Usage and Limits page for the selected Cloud project.
+- Google Play Services Error 8 is an internal service error. The app retries three times. It is not the same as Error 10 / DEVELOPER_ERROR, which points to Android OAuth configuration (package name/SHA-1).
