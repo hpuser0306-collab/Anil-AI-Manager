@@ -63,3 +63,51 @@ The older v0.5.1 APK was signed using a previous ephemeral CI key. To move to v0
 - If Google returns HTTP 400 with `API_KEY_INVALID`, the supplied key is not valid for the Gemini API. The app cannot generate or repair a Google key. Replace it with a valid key from the eligible Google AI Studio project that owns the enabled Gemini API. Never share the key in chat or screenshots.
 - A YouTube authorization result reports the Google result/status code and checks whether both YouTube scopes were granted.
 - For HTTP 403 from YouTube, check that YouTube Data API v3 is enabled for the same Google Cloud project and that the account is listed as an OAuth test user while the consent screen is in Testing mode.
+
+
+## Version 0.6.0 quick setup
+
+### Create a fresh Gemini API key
+
+1. Open https://aistudio.google.com/apikey in Chrome.
+2. Sign in to the Google account you want to use.
+3. Select **Create API key** and choose a Google Cloud project where the Gemini API is available.
+4. Copy the new key. Do not share it in chat, screenshots, or public repositories.
+5. In Anil AI Studio, paste it into the Gemini API Key field and press **Gemini Key Save & Test**.
+6. Wait for the app to confirm a video-capable Gemini Flash model. The app stores the tested key in its private app storage on this phone. If you uninstall the app or clear its app data, enter the key again.
+
+If the test says API_KEY_INVALID, create a new key in AI Studio and check that the key is not restricted from the Generative Language API. If the model list has no supported video model, the selected project/account does not currently expose one or its quota/access is unavailable.
+
+### Use the simplified editor
+
+1. Save and test the Gemini key once.
+2. Press **ভিডিও দিন — AUTO EDIT START** and choose one video.
+3. The app automatically uploads the source to Gemini for analysis, chooses a Long-form/Shorts edit plan, creates metadata, renders an MP4, and saves the export to the phone's Movies/Anil AI Manager folder.
+4. Connect YouTube separately using the Google / YouTube Connect button.
+5. After the edit finishes, press the single **EDITED VIDEO • YOUTUBE-এ UPLOAD** button to publish. Upload privacy is fixed to **Private** in this build. Review it in YouTube Studio before making it public.
+
+### YouTube connection: required Google Cloud setup
+
+The app cannot create or repair the OAuth client inside your Google Cloud project. Complete these steps once:
+
+1. Open https://console.cloud.google.com/ and select the project you will use for this app.
+2. APIs & Services → Library → enable **YouTube Data API v3**.
+3. Google Auth Platform → Branding: configure the app name and support email.
+4. Google Auth Platform → Audience: while testing, choose External and add the exact Google account you will connect as a **Test user**. Complete any required consent-screen fields.
+5. Google Auth Platform → Clients → Create client → **Android**.
+6. Package name must be exactly `com.anil.aimanager`.
+7. SHA-1 must be copied from `build-signing-fingerprint.txt` inside the exact APK artifact you install. Do not use the SHA-1 from a different build or an older APK.
+8. Save the Android OAuth client. Downloading a client secret is not required for this Android client.
+9. Install the APK from that same GitHub Actions artifact, open the app, and press **Google / YouTube Connect**. Select the channel-owning Google account and allow the requested YouTube permissions.
+10. Wait until the app says **YouTube: Connected**. Then use Channel Dashboard to verify it can read your channel.
+
+### Common YouTube errors
+
+- **Error 10 / DEVELOPER_ERROR:** package name or SHA-1 mismatch. Recheck the exact installed APK fingerprint.
+- **Error 8 / INTERNAL_ERROR:** Google Play services returned an internal error. Update Google Play services and Play Store, check Google account sync, restart the phone, and retry. If it persists, collect the exact result code and device Play services version; app code alone cannot guarantee a fix.
+- **HTTP 403 / accessNotConfigured:** enable YouTube Data API v3 in the same Cloud project used by the OAuth client.
+- **Access blocked / app in testing:** add the connecting Google account to the OAuth test users.
+- **HTTP 401:** reconnect to refresh the access token.
+- **Upload rejected:** check channel status, API quota, video restrictions, and the exact YouTube API response.
+
+No app can promise zero errors across every phone, Google account, API quota, video codec, and network. This build must still be tested on the actual phone and with the user's own Google Cloud OAuth configuration.
