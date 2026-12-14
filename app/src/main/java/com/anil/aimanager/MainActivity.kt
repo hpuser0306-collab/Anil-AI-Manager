@@ -675,7 +675,8 @@ class MainActivity : ComponentActivity() {
         worker.execute {
             try {
                 val model = findGeminiVideoModel(key)
-                status("Gemini API Key valid। Supported video model: $model")
+                getSharedPreferences("anil_ai_private_prefs", Context.MODE_PRIVATE).edit().putString("gemini_api_key", key).apply()
+                status("Gemini API Key valid। $model — Key এই app-এর private storage-এ সেভ হয়েছে।")
             } catch (e: Exception) {
                 status("Gemini API Key test failed: ${e.message ?: "API key, quota ও internet পরীক্ষা করুন"}")
             }
@@ -1361,11 +1362,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         val tags = tagsInput.text.toString().split(",").map { it.trim() }.filter { it.isNotBlank() }.take(20)
-        val privacy = when (privacySpinner.selectedItemPosition) {
-            1 -> "unlisted"
-            2 -> "public"
-            else -> "private"
-        }
+        val privacy = "private"
         status("YouTube authorization ও upload শুরু হচ্ছে...")
         worker.execute {
             try {
