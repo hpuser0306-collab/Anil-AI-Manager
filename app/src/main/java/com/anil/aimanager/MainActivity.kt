@@ -238,7 +238,8 @@ class MainActivity : ComponentActivity() {
         brightnessSpinner = makeSpinner(listOf("-0.2", "-0.1", "0.0", "+0.1", "+0.2"), 2).apply { visibility = View.GONE }
         contrastSpinner = makeSpinner(listOf("-0.2", "-0.1", "0.0", "+0.1", "+0.2"), 2).apply { visibility = View.GONE }
         frameRateSpinner = makeSpinner(listOf("Source FPS", "30 FPS max", "60 FPS max"), 0).apply { visibility = View.GONE }
-        autoEditButton = button("AI AUTO EDIT", Color.rgb(0, 155, 119)) { runAiAutoEdit() }.apply { visibility = View.GONE }\n        workflowSummary = label("AI ফলাফল এখানে দেখানো হবে।", 13f, Color.rgb(135, 224, 190))
+        autoEditButton = button("AI AUTO EDIT", Color.rgb(0, 155, 119)) { runAiAutoEdit() }.apply { visibility = View.GONE }
+        workflowSummary = label("AI ফলাফল এখানে দেখানো হবে।", 13f, Color.rgb(135, 224, 190))
         metadataPanel.addView(workflowSummary); page.addView(metadataPanel)
 
         val youtubeCard = sectionCard("03  YOUTUBE CHANNEL", "একবার Google account connect করুন")
