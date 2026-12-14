@@ -503,9 +503,7 @@ class MainActivity : ComponentActivity() {
         } ?: -1L
         if (size <= 0L) throw IllegalStateException("ভিডিওর file size পাওয়া যায়নি।")
         val mimeType = contentResolver.getType(uri) ?: "video/mp4"
-        val key = URLEncoder.encode(apiKey, "UTF-8")
-
-        val startUrl = URL("https://generativelanguage.googleapis.com/upload/v1beta/files?key=$key")
+        val startUrl = URL("https://generativelanguage.googleapis.com/upload/v1beta/files")
         val start = (startUrl.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
@@ -645,7 +643,7 @@ class MainActivity : ComponentActivity() {
              (value.first() == '\'' && value.last() == '\''))) {
             value = value.substring(1, value.length - 1).trim()
         }
-        return value.filterNot { it == '\\r' || it == '\\n' }.trim()
+        return value.filterNot { it.isWhitespace() }.trim()
     }
 
     private fun testGeminiApiKey() {
@@ -798,12 +796,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun generateGeminiSeo(apiKey: String, topic: String, fileName: String): JSONObject {
-        val key = URLEncoder.encode(apiKey, "UTF-8")
-        val listUrl = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$key")
+        val listUrl = URL("https://generativelanguage.googleapis.com/v1beta/models")
         val listConn = (listUrl.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 20000
             readTimeout = 20000
+            setRequestProperty("x-goog-api-key", apiKey)
         }
         val listBody = listConn.inputStream.bufferedReader().use { it.readText() }
         listConn.disconnect()
@@ -839,7 +837,7 @@ class MainActivity : ComponentActivity() {
             ))
             .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
         val url = URL(
-            "https://generativelanguage.googleapis.com/v1beta/$model:generateContent?key=$key"
+            "https://generativelanguage.googleapis.com/v1beta/$model:generateContent"
         )
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -847,6 +845,7 @@ class MainActivity : ComponentActivity() {
             connectTimeout = 25000
             readTimeout = 45000
             setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("x-goog-api-key", apiKey)
         }
         conn.outputStream.use { it.write(requestBody.toString().toByteArray(Charsets.UTF_8)) }
         val code = conn.responseCode
