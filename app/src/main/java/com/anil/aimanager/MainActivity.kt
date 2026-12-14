@@ -129,7 +129,8 @@ class MainActivity : ComponentActivity() {
             } catch (_: Exception) { }
             selectedText.text = "নির্বাচিত: ${displayName(uri)}"
             setupVideoPreview(uri)
-            status("ভিডিও নেওয়া হয়েছে। AI AUTO EDIT চাপুন।")
+            status("ভিডিও পাওয়া গেছে। AI নিজে analysis ও edit শুরু করছে...")
+            runAiAutoEdit()
         }
     }
 
@@ -200,7 +201,7 @@ class MainActivity : ComponentActivity() {
         val aiCard = sectionCard("01  GEMINI AI", "একবার API Key দিন, পরে সেভ থাকবে")
         geminiKeyInput = edit("Gemini API Key paste করুন")
         geminiKeyInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        val savedKey = getSharedPreferences("anil_ai_secure_prefs", Context.MODE_PRIVATE).getString("gemini_api_key", "").orEmpty()
+        val savedKey = getSharedPreferences("anil_ai_private_prefs", Context.MODE_PRIVATE).getString("gemini_api_key", "").orEmpty()
         if (savedKey.isNotBlank()) geminiKeyInput.setText(savedKey)
         aiCard.addView(geminiKeyInput)
         aiCard.addView(button("Gemini Key Save & Test", Color.rgb(45, 83, 128)) { testGeminiApiKey() })
@@ -237,7 +238,7 @@ class MainActivity : ComponentActivity() {
         brightnessSpinner = makeSpinner(listOf("-0.2", "-0.1", "0.0", "+0.1", "+0.2"), 2).apply { visibility = View.GONE }
         contrastSpinner = makeSpinner(listOf("-0.2", "-0.1", "0.0", "+0.1", "+0.2"), 2).apply { visibility = View.GONE }
         frameRateSpinner = makeSpinner(listOf("Source FPS", "30 FPS max", "60 FPS max"), 0).apply { visibility = View.GONE }
-        workflowSummary = label("AI ফলাফল এখানে দেখানো হবে।", 13f, Color.rgb(135, 224, 190))
+        autoEditButton = button("AI AUTO EDIT", Color.rgb(0, 155, 119)) { runAiAutoEdit() }.apply { visibility = View.GONE }\n        workflowSummary = label("AI ফলাফল এখানে দেখানো হবে।", 13f, Color.rgb(135, 224, 190))
         metadataPanel.addView(workflowSummary); page.addView(metadataPanel)
 
         val youtubeCard = sectionCard("03  YOUTUBE CHANNEL", "একবার Google account connect করুন")
