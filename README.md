@@ -2,7 +2,7 @@
 
 Native Android app (Kotlin), package: `com.anil.aimanager`.
 
-## AI workflow (v0.5.3)
+## AI workflow (v0.5.4)
 
 1. Select one source video.
 2. Upload the complete video to Gemini Files API for visual and available audio understanding.
@@ -11,6 +11,12 @@ Native Android app (Kotlin), package: `com.anil.aimanager`.
 5. Generate clip points, optional hook caption, conservative image/speed adjustments, title, description, tags and a thumbnail.
 6. Render an edited MP4 with Media3 Transformer.
 7. Review metadata, authorize YouTube, select privacy, then explicitly press Upload.
+
+## v0.5.4 interface and diagnostics
+
+- Redesigned the mobile interface into clear source, AI studio, generated details, YouTube publish and live status cards.
+- Added a custom adaptive launcher icon built around a large stylized capital A and play mark.
+- Added an in-app Google Play Services availability/version check and actionable update dialog for resolvable Play Services errors. OAuth `INTERNAL_ERROR (8)` can still originate inside Google Play Services or account/device state; no app can guarantee a fix from code alone.
 
 ## Connection diagnostics
 
