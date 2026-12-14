@@ -65,6 +65,7 @@ import com.google.android.gms.common.api.Scope
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -701,7 +702,7 @@ class MainActivity : ComponentActivity() {
         var attempts = 0
         try {
             while (state != "ACTIVE" && state != "FAILED" && attempts < 60) {
-                status("Gemini video processing হচ্ছে... (§{attempts + 1}/60)")
+                status("Gemini video processing হচ্ছে... (${attempts + 1}/60)")
                 Thread.sleep(3000L)
                 currentFile = getGeminiVideoFile(apiKey, fileName)
                 state = currentFile.optString("state")
@@ -783,8 +784,8 @@ class MainActivity : ComponentActivity() {
         status("Gemini API Key পরীক্ষা হচ্ছে...")
         worker.execute {
             try {
-                val model = findGeminiVideoModel(key)
-                verifyGeminiTextGeneration(key, model)
+                val models = findGeminiVideoModels(key)
+                val model = verifyGeminiTextGeneration(key, models)
                 getSharedPreferences("anil_ai_private_prefs", Context.MODE_PRIVATE).edit().putString("gemini_api_key", key).apply()
                 status("Gemini text + vision test সফল। $model — Key private app storage-এ সেভ হয়েছে।")
             } catch (e: Exception) {
@@ -793,7 +794,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun findGeminiVideoModel(apiKey: String): String {
+    private fun findGeminiVideoModels(apiKey: String): List<String> {
         val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models")
             .openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -806,15 +807,11 @@ class MainActivity : ComponentActivity() {
             ?.bufferedReader()?.use { it.readText() } ?: ""
         connection.disconnect()
         if (code !in 200..299) {
-            val detail = try {
-                JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
-            } catch (_: Exception) { body.take(300) }
-            throw IllegalStateException("Gemini API HTTP $code: ${detail.ifBlank { body.take(300) }}")
+            throw IllegalStateException("Gemini model list HTTP $code: ${geminiErrorMessage(body)}")
         }
-
         val models = JSONObject(body).optJSONArray("models")
-            ?: throw IllegalStateException("Google API model list পাওয়া যায়নি।")
-        val supported = mutableSetOf<String>()
+            ?: throw IllegalStateException("Google API model list দেয়নি।")
+        val supported = mutableListOf<String>()
         for (i in 0 until models.length()) {
             val item = models.getJSONObject(i)
             val methods = item.optJSONArray("supportedGenerationMethods") ?: JSONArray()
@@ -824,31 +821,119 @@ class MainActivity : ComponentActivity() {
             }
             val name = item.optString("name")
             val lower = name.lowercase(Locale.ROOT)
-            val isCurrentFlash = lower.startsWith("models/gemini-") &&
+            val currentFlash = lower.startsWith("models/gemini-") &&
                 lower.contains("flash") &&
                 (lower.contains("3.8") || lower.contains("3.6") || lower.contains("3.5"))
-            val nonVisionModel = listOf(
+            val excluded = listOf(
                 "tts", "text-to-speech", "audio", "transcribe", "embedding",
                 "aqa", "image-generation", "imagen", "veo", "live", "robotics"
             ).any { lower.contains(it) }
-            if (canGenerate && isCurrentFlash && !nonVisionModel) supported.add(name)
+            if (canGenerate && currentFlash && !excluded) supported.add(name)
         }
-
-        val preferred = listOf(
-            "models/gemini-3.8-flash",
-            "models/gemini-3.5-flash-lite",
-            "models/gemini-3.6-flash"
-        )
-        return preferred.firstOrNull { supported.contains(it) }
-            ?: supported.firstOrNull { it.contains("gemini-3.8-flash", true) }
-            ?: supported.firstOrNull { it.contains("gemini-3.5-flash-lite", true) }
-            ?: supported.firstOrNull { it.contains("gemini-3.6-flash", true) }
-            ?: throw IllegalStateException(
-                "এই API Key-তে বর্তমান video-capable Gemini Flash model পাওয়া যায়নি। AI Studio-তে Gemini 3.8 Flash বা 3.5 Flash-Lite access ও quota পরীক্ষা করুন।"
-            )
+        val priority = listOf("gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash")
+        val ordered = mutableListOf<String>()
+        for (prefix in priority) {
+            supported.filter { it.contains(prefix, ignoreCase = true) }
+                .forEach { if (it !in ordered) ordered.add(it) }
+        }
+        supported.filter { it !in ordered }.forEach { ordered.add(it) }
+        if (ordered.isEmpty()) {
+            throw IllegalStateException("এই API Key-তে supported video-capable Gemini Flash model পাওয়া যায়নি।")
+        }
+        return ordered
     }
 
-    private fun verifyGeminiTextGeneration(apiKey: String, model: String) {
+    private fun geminiErrorMessage(body: String): String {
+        return try {
+            JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
+                .ifBlank { body.take(220) }
+        } catch (_: Exception) { body.take(220) }
+    }
+
+    private fun isTransientGeminiCode(code: Int): Boolean =
+        code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504
+
+    private fun generateGeminiContentWithFallback(
+        apiKey: String,
+        models: List<String>,
+        requestBody: JSONObject,
+        operation: String,
+        readTimeoutMs: Int
+    ): Pair<String, JSONObject> {
+        var lastCode = 0
+        var lastDetail = "No model completed the request."
+        var backoffStep = 0
+        for ((modelIndex, model) in models.withIndex()) {
+            for (attempt in 0..1) {
+                var connection: HttpURLConnection? = null
+                try {
+                    val suffix = if (attempt == 0) "" else " retry"
+                    status("$operation — ${model.substringAfterLast("/")}$suffix")
+                    connection = (URL("https://generativelanguage.googleapis.com/v1beta/$model:generateContent")
+                        .openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        doOutput = true
+                        connectTimeout = 25000
+                        readTimeout = readTimeoutMs
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("x-goog-api-key", apiKey)
+                    }
+                    connection.outputStream.use {
+                        it.write(requestBody.toString().toByteArray(Charsets.UTF_8))
+                    }
+                    val code = connection.responseCode
+                    val responseBody = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                        ?.bufferedReader()?.use { it.readText() } ?: ""
+                    connection.disconnect()
+                    connection = null
+                    if (code in 200..299) {
+                        val response = JSONObject(responseBody)
+                        val candidates = response.optJSONArray("candidates")
+                        if (candidates != null && candidates.length() > 0) return Pair(model, response)
+                        lastCode = code
+                        lastDetail = "Gemini returned no candidates for $model."
+                        break
+                    }
+                    lastCode = code
+                    lastDetail = geminiErrorMessage(responseBody)
+                    if (isTransientGeminiCode(code) && attempt == 0) {
+                        val delayMs = 1500L * (1 shl backoffStep.coerceAtMost(2))
+                        backoffStep++
+                        status("Gemini busy (HTTP $code). Retrying in ${delayMs / 1000}s...")
+                        Thread.sleep(delayMs)
+                        continue
+                    }
+                    if (!isTransientGeminiCode(code) && code != 404) {
+                        throw IllegalStateException("Gemini HTTP $code: $lastDetail")
+                    }
+                    break
+                } catch (e: IOException) {
+                    connection?.disconnect()
+                    lastDetail = e.message ?: "Network connection failed."
+                    if (attempt == 0) {
+                        val delayMs = 1500L * (1 shl backoffStep.coerceAtMost(2))
+                        backoffStep++
+                        status("Gemini network retry in ${delayMs / 1000}s...")
+                        Thread.sleep(delayMs)
+                        continue
+                    }
+                    break
+                } finally {
+                    connection?.disconnect()
+                }
+            }
+            if (modelIndex < models.lastIndex) status("Switching to the next supported Gemini model...")
+        }
+        val message = when (lastCode) {
+            503 -> "Gemini server is temporarily overloaded (HTTP 503). All available Flash models were tried. Original video is safe; try again later."
+            429 -> "Gemini quota/rate limit reached (HTTP 429). Check this project's AI Studio usage and limits."
+            504 -> "Gemini request timed out (HTTP 504) after trying available models. Retry later or use a shorter video."
+            else -> "Gemini could not complete $operation. HTTP $lastCode: $lastDetail"
+        }
+        throw IllegalStateException(message)
+    }
+
+    private fun verifyGeminiTextGeneration(apiKey: String, models: List<String>): String {
         val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
         Canvas(bitmap).drawColor(Color.rgb(80, 140, 220))
         val imageBytes = java.io.ByteArrayOutputStream().use { out ->
@@ -856,51 +941,29 @@ class MainActivity : ComponentActivity() {
             out.toByteArray()
         }
         bitmap.recycle()
-
         val imagePart = JSONObject().put(
             "inline_data",
-            JSONObject()
-                .put("mime_type", "image/jpeg")
+            JSONObject().put("mime_type", "image/jpeg")
                 .put("data", android.util.Base64.encodeToString(imageBytes, android.util.Base64.NO_WRAP))
         )
-        val body = JSONObject()
-            .put("contents", JSONArray().put(
-                JSONObject().put(
-                    "parts",
-                    JSONArray()
-                        .put(JSONObject().put("text", "Look at this test image. Reply with exactly OK."))
-                        .put(imagePart)
-                )
+        val body = JSONObject().put(
+            "contents",
+            JSONArray().put(JSONObject().put(
+                "parts",
+                JSONArray()
+                    .put(JSONObject().put("text", "Look at this test image. Reply with exactly OK."))
+                    .put(imagePart)
             ))
-            .put("generationConfig", JSONObject().put("maxOutputTokens", 16))
-        val connection = (URL("https://generativelanguage.googleapis.com/v1beta/$model:generateContent")
-            .openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = 20000
-            readTimeout = 30000
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("x-goog-api-key", apiKey)
-        }
-        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-        val resultCode = connection.responseCode
-        val resultBody = (if (resultCode in 200..299) connection.inputStream else connection.errorStream)
-            ?.bufferedReader()?.use { it.readText() } ?: ""
-        connection.disconnect()
-        if (resultCode !in 200..299) {
-            val detail = try {
-                JSONObject(resultBody).optJSONObject("error")?.optString("message").orEmpty()
-            } catch (_: Exception) { resultBody.take(300) }
-            throw IllegalStateException("Vision test $model HTTP $resultCode: ${detail.ifBlank { resultBody.take(300) }}")
-        }
-        val candidateText = try {
-            JSONObject(resultBody).getJSONArray("candidates")
-                .getJSONObject(0).getJSONObject("content").getJSONArray("parts")
-                .getJSONObject(0).optString("text")
+        ).put("generationConfig", JSONObject().put("maxOutputTokens", 16))
+        val (model, response) = generateGeminiContentWithFallback(
+            apiKey, models, body, "Testing Gemini image understanding", 30000
+        )
+        val text = try {
+            response.getJSONArray("candidates").getJSONObject(0)
+                .getJSONObject("content").getJSONArray("parts").getJSONObject(0).optString("text")
         } catch (_: Exception) { "" }
-        if (candidateText.isBlank()) {
-            throw IllegalStateException("Gemini model returned no vision-test response.")
-        }
+        if (text.isBlank()) throw IllegalStateException("Gemini model did not return a vision-test response.")
+        return model
     }
 
     private fun generateGeminiAutoEditPlan(
@@ -911,8 +974,7 @@ class MainActivity : ComponentActivity() {
         videoFileUri: String,
         videoMimeType: String
     ): JSONObject {
-        val model = findGeminiVideoModel(apiKey)
-
+        val models = findGeminiVideoModels(apiKey)
         val prompt = """
             You are the visual editor and YouTube metadata strategist for Anil Roy 0.2.
             Analyze the COMPLETE uploaded video, including visual scenes, spoken words, original audio and timing.
@@ -936,32 +998,19 @@ class MainActivity : ComponentActivity() {
             Do not use misleading clickbait.
         """.trimIndent()
         val parts = JSONArray()
-            .put(
-                JSONObject().put(
-                    "fileData",
-                    JSONObject().put("mimeType", videoMimeType).put("fileUri", videoFileUri)
-                )
-            )
+            .put(JSONObject().put(
+                "fileData",
+                JSONObject().put("mimeType", videoMimeType).put("fileUri", videoFileUri)
+            ))
             .put(JSONObject().put("text", prompt))
         val requestBody = JSONObject()
             .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
             .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/$model:generateContent")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = 25000
-            readTimeout = 60000
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("x-goog-api-key", apiKey)
-        }
-        conn.outputStream.use { it.write(requestBody.toString().toByteArray(Charsets.UTF_8)) }
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val responseText = stream?.bufferedReader()?.use { it.readText() } ?: ""
-        conn.disconnect()
-        if (code !in 200..299) throw IllegalStateException("Gemini analysis error HTTP $code: ${responseText.take(180)}")
-        val text = JSONObject(responseText).getJSONArray("candidates").getJSONObject(0)
+        val (model, response) = generateGeminiContentWithFallback(
+            apiKey, models, requestBody, "Analyzing video with Gemini", 120000
+        )
+        status("Video analysis succeeded with ${model.substringAfterLast("/")}. Preparing the edit plan...")
+        val text = response.getJSONArray("candidates").getJSONObject(0)
             .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
         return JSONObject(text.trim())
     }
@@ -1465,9 +1514,9 @@ class MainActivity : ComponentActivity() {
             }
             .addOnFailureListener { error ->
                 val code = (error as? ApiException)?.statusCode
-                if ((code == 8 || code == 7) && retryCount < 2) {
-                    val delayMs = if (retryCount == 0) 1800L else 4200L
-                    status("Google Play Services temporary error ($code)। ${retryCount + 1}/2 automatic retry হচ্ছে...")
+                if ((code == 8 || code == 7) && retryCount < 3) {
+                    val delayMs = 2000L * (1 shl retryCount.coerceAtMost(2))
+                    status("Google Play Services temporary error ($code)। ${retryCount + 1}/3 automatic retry হচ্ছে...")
                     Handler(Looper.getMainLooper()).postDelayed({
                         requestYouTubeAuthorization(retryCount = retryCount + 1)
                     }, delayMs)
@@ -1509,7 +1558,7 @@ class MainActivity : ComponentActivity() {
         return when (apiException?.statusCode) {
             10 -> "DEVELOPER_ERROR (10)। Package name ও এই APK-এর SHA1 Google Cloud Android OAuth client-এ মিলিয়ে নিন।"
             7 -> "NETWORK_ERROR (7)। Internet connection পরীক্ষা করুন।"
-            8 -> "INTERNAL_ERROR (8)। Google Play Services internal error। অ্যাপ দুইবার retry করেছে। Play Store/Google Play Services update, Google Account sync, ফোন restart এবং OAuth Test User/Android SHA-1 মিলিয়ে দেখুন."
+            8 -> "INTERNAL_ERROR (8)। Google Play Services-এর internal error; এটি SHA-1 mismatch নয় (সেটি Error 10)। অ্যাপ ৩ বার retry করেছে। Play Store থেকে Google Play Services update করুন, ফোন restart করে পরে আবার Connect দিন."
             13 -> "ERROR (13): ${message.ifBlank { "Google authorization ব্যর্থ হয়েছে" }}"
             12501 -> "SIGN_IN_CANCELLED (12501)। Permission flow বাতিল হয়েছে।"
             else -> "${apiException?.statusCode?.let { "Code $it — " }.orEmpty()}${message.ifBlank { "Google OAuth configuration পরীক্ষা করুন" }}"
