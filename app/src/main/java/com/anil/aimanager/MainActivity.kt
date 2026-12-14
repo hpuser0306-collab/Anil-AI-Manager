@@ -753,6 +753,7 @@ class MainActivity : ComponentActivity() {
             } catch (_: Exception) { body.take(300) }
             throw IllegalStateException("Gemini API HTTP $code: ${detail.ifBlank { body.take(300) }}")
         }
+
         val models = JSONObject(body).optJSONArray("models")
             ?: throw IllegalStateException("Google API model list দেয়নি।")
         val supported = mutableListOf<String>()
@@ -764,15 +765,32 @@ class MainActivity : ComponentActivity() {
                 if (methods.optString(j) == "generateContent") canGenerate = true
             }
             val name = item.optString("name")
-            if (canGenerate && name.startsWith("models/") &&
-                (name.contains("gemini-3", true) || name.contains("gemini-2.5", true))) {
-                supported.add(name)
-            }
+            val lower = name.lowercase(Locale.ROOT)
+            // TTS/audio-generation models may expose generateContent but do not accept
+            // the video fileData input used by this editor. Exclude non-vision families.
+            val excluded = listOf("tts", "text-to-speech", "audio", "embedding", "aqa",
+                "image-generation", "imagen", "veo", "live", "robotics")
+                .any { lower.contains(it) }
+            val isGeminiFlash = lower.startsWith("models/gemini-") &&
+                lower.contains("flash") &&
+                (lower.contains("2.5") || lower.contains("2.0") || lower.contains("3"))
+            if (canGenerate && isGeminiFlash && !excluded) supported.add(name)
         }
-        return supported.firstOrNull { it.contains("flash", true) }
-            ?: supported.firstOrNull { it.contains("pro", true) }
+
+        // Prefer the stable multimodal Flash model; never select the TTS preview model.
+        val preferred = listOf(
+            "models/gemini-2.5-flash",
+            "models/gemini-2.0-flash",
+            "models/gemini-3-flash-preview"
+        )
+        for (candidate in preferred) {
+            if (supported.contains(candidate)) return candidate
+        }
+        return supported.firstOrNull { it.contains("gemini-2.5-flash", true) }
+            ?: supported.firstOrNull { it.contains("gemini-3-flash", true) }
+            ?: supported.firstOrNull { it.contains("gemini-2.0-flash", true) }
             ?: throw IllegalStateException(
-                "Key valid, কিন্তু এই project-এ video-capable Gemini 2.5/3 model দেখা যাচ্ছে না। Google AI Studio-তে model access ও API quota পরীক্ষা করুন।"
+                "Key valid, কিন্তু video/image input সমর্থনকারী Gemini Flash model পাওয়া যায়নি। Google AI Studio-তে model access ও API quota পরীক্ষা করুন।"
             )
     }
 
