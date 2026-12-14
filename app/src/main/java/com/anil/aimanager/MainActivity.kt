@@ -176,138 +176,83 @@ class MainActivity : ComponentActivity() {
     private fun buildScreen() {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(18, 22, 18, 30)
+            setPadding(20, 24, 20, 28)
             setBackgroundColor(Color.rgb(7, 12, 24))
         }
-        val scroll = ScrollView(this).apply {
-            clipToPadding = false
-            setPadding(0, 0, 0, 12)
-            addView(page)
-        }
-
-        val hero = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 4, 0, 18)
-        }
+        val scroll = ScrollView(this).apply { clipToPadding = false; setPadding(0, 0, 0, 12); addView(page) }
+        val hero = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 8, 0, 18) }
         val mark = TextView(this).apply {
-            text = "A"
-            textSize = 37f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            background = rounded(Color.rgb(16, 102, 235), 20)
-            elevation = 8f
+            text = "A"; textSize = 42f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            setTypeface(android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD))
+            background = rounded(Color.rgb(17, 105, 220), 22); elevation = 8f
             layoutParams = LinearLayout.LayoutParams(76, 76).apply { rightMargin = 14 }
         }
         hero.addView(mark)
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        brand.addView(label("ANIL AI STUDIO PRO", 23f, Color.WHITE, true))
-        brand.addView(label("AI VIDEO EDITOR  •  CREATOR WORKFLOW", 10f, Color.rgb(115, 190, 255), true))
-        hero.addView(brand)
-        page.addView(hero)
-        page.addView(label("ভিডিও নির্বাচন করুন। AI নিজে বিশ্লেষণ, edit, SEO ও export করবে।", 14f, Color.rgb(190, 202, 220)))
-        page.addView(gap(14))
+        brand.addView(label("ANIL AI STUDIO", 23f, Color.WHITE, true))
+        brand.addView(label("AUTO VIDEO EDITOR  •  CREATOR DASHBOARD", 10f, Color.rgb(115, 190, 255), true))
+        hero.addView(brand); page.addView(hero)
 
-        val sourceCard = sectionCard("01  SOURCE VIDEO", "ভিডিও নির্বাচন ও preview")
-        sourceCard.addView(button("ভিডিও নির্বাচন করুন", Color.rgb(31, 105, 225)) {
-            videoPicker.launch(arrayOf("video/*"))
-        })
-        selectedText = label("এখনো ভিডিও নির্বাচন করা হয়নি", 13f, Color.rgb(202, 214, 232))
-        sourceCard.addView(selectedText)
-        previewPlayerView = PlayerView(this).apply {
-            useController = true
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 205
-            ).apply { topMargin = 10; bottomMargin = 4 }
-            setBackgroundColor(Color.BLACK)
-        }
-        sourceCard.addView(previewPlayerView)
-        page.addView(sourceCard)
+        val intro = sectionCard("YOUR AI EDITOR", "একটি ভিডিও দিন — বাকি কাজ AI করবে")
+        intro.addView(label("ভিডিও বিশ্লেষণ • Long/Shorts শনাক্ত • স্বয়ংক্রিয় edit • SEO • MP4 export", 13f, Color.rgb(190, 205, 226)))
+        page.addView(intro)
 
-        val aiCard = sectionCard("02  AI AUTO STUDIO", "AI scene analysis • Long/Shorts • Editing • SEO")
-        aiCard.addView(label("ভিডিওর বিষয় (ঐচ্ছিক)", 12f, Color.rgb(170, 188, 211), true))
-        topicInput = edit("যেমন: Free Fire gameplay")
-        aiCard.addView(topicInput)
-        aiCard.addView(label("Gemini API Key", 12f, Color.rgb(170, 188, 211), true))
-        geminiKeyInput = edit("Gemini API key এখানে paste করুন")
+        val aiCard = sectionCard("01  GEMINI AI", "একবার API Key দিন, পরে সেভ থাকবে")
+        geminiKeyInput = edit("Gemini API Key paste করুন")
         geminiKeyInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        val savedKey = getSharedPreferences("anil_ai_secure_prefs", Context.MODE_PRIVATE).getString("gemini_api_key", "").orEmpty()
+        if (savedKey.isNotBlank()) geminiKeyInput.setText(savedKey)
         aiCard.addView(geminiKeyInput)
-        aiCard.addView(button("Gemini API Key পরীক্ষা করুন", Color.rgb(45, 72, 105)) {
-            testGeminiApiKey()
-        })
-        autoEditButton = button("AI AUTO EDIT  •  START", Color.rgb(0, 155, 119)) {
-            runAiAutoEdit()
-        }
-        aiCard.addView(autoEditButton)
-        workflowSummary = label(
-            "WORKFLOW  •  Video scan → Long/Shorts detection → AI edit plan → SEO → MP4 export",
-            12f, Color.rgb(135, 224, 190)
-        )
-        aiCard.addView(workflowSummary)
+        aiCard.addView(button("Gemini Key Save & Test", Color.rgb(45, 83, 128)) { testGeminiApiKey() })
         page.addView(aiCard)
 
-        metadataPanel = sectionCard("03  AI GENERATED DETAILS", "Review metadata before upload").apply {
-            visibility = View.GONE
+        val sourceCard = sectionCard("02  START WITH ONE VIDEO", "Select করলেই AI analysis ও editing শুরু হবে")
+        sourceCard.addView(button("＋  ভিডিও দিন — AUTO EDIT START", Color.rgb(0, 155, 119)) {
+            if (normalizeGeminiApiKey(geminiKeyInput.text.toString()).isBlank()) status("আগে Gemini API Key Save & Test করুন।")
+            else videoPicker.launch(arrayOf("video/*"))
+        })
+        selectedText = label("এখনো কোনো ভিডিও দেওয়া হয়নি", 13f, Color.rgb(202, 214, 232)); sourceCard.addView(selectedText)
+        previewPlayerView = PlayerView(this).apply {
+            useController = true
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 190).apply { topMargin = 10; bottomMargin = 4 }
+            setBackgroundColor(Color.BLACK)
         }
-        metadataPanel.addView(label("YouTube Title", 12f, Color.rgb(170, 188, 211), true))
-        titleInput = edit("YouTube title")
-        metadataPanel.addView(titleInput)
-        metadataPanel.addView(label("Description", 12f, Color.rgb(170, 188, 211), true))
-        descriptionInput = edit("YouTube description", multiline = true)
-        metadataPanel.addView(descriptionInput)
-        metadataPanel.addView(label("Tags", 12f, Color.rgb(170, 188, 211), true))
-        tagsInput = edit("Comma-separated tags")
-        metadataPanel.addView(tagsInput)
-        thumbnailPreview = thumbnailPreview()
-        metadataPanel.addView(thumbnailPreview)
-        page.addView(metadataPanel)
+        sourceCard.addView(previewPlayerView); page.addView(sourceCard)
 
-        val youtubeCard = sectionCard("04  YOUTUBE PUBLISH", "Channel • privacy • upload")
-        youtubeCard.addView(label("Upload privacy", 12f, Color.rgb(170, 188, 211), true))
-        privacySpinner = makeSpinner(listOf("Private", "Unlisted", "Public"), 0)
-        youtubeCard.addView(privacySpinner)
-        youtubeAccountText = label("●  YouTube: Not connected", 13f, Color.rgb(255, 204, 130), true)
-        youtubeCard.addView(youtubeAccountText)
-        youtubeCard.addView(button("Google / YouTube account Connect", Color.rgb(177, 83, 39)) {
-            connectYouTube()
-        })
-        youtubeCard.addView(button("Google Play Services পরীক্ষা / Update", Color.rgb(45, 72, 105)) {
-            checkGooglePlayServices()
-        })
-        youtubeCard.addView(button("Channel Dashboard + Latest Videos", Color.rgb(34, 103, 133)) {
-            loadYouTubeDashboard()
-        })
-        channelDashboardText = label("Channel Dashboard এখনো load হয়নি।", 12f, Color.rgb(190, 202, 220))
-        youtubeCard.addView(channelDashboardText)
-        uploadButton = button("REVIEWED VIDEO  •  UPLOAD TO YOUTUBE", Color.rgb(190, 48, 67)) {
-            uploadToYouTube()
-        }.apply { visibility = View.GONE }
-        youtubeCard.addView(uploadButton)
-        page.addView(youtubeCard)
+        topicInput = edit("").apply { visibility = View.GONE }
+        metadataPanel = sectionCard("AI RESULT", "Analysis and SEO result").apply { visibility = View.GONE }
+        titleInput = edit("YouTube title").apply { visibility = View.GONE }
+        descriptionInput = edit("YouTube description", multiline = true).apply { visibility = View.GONE }
+        tagsInput = edit("Tags").apply { visibility = View.GONE }
+        thumbnailPreview = thumbnailPreview().apply { visibility = View.GONE }
+        trimStartInput = edit("0").apply { visibility = View.GONE }
+        trimEndInput = edit("0").apply { visibility = View.GONE }
+        watermarkInput = edit("Anil Roy 0.2").apply { setText("Anil Roy 0.2"); visibility = View.GONE }
+        captionInput = edit("").apply { visibility = View.GONE }
+        captionPositionSpinner = makeSpinner(listOf("Top", "Center", "Bottom"), 2).apply { visibility = View.GONE }
+        rotateSpinner = makeSpinner(listOf("0°", "90°", "180°", "270°"), 0).apply { visibility = View.GONE }
+        cropSpinner = makeSpinner(listOf("Original", "YouTube 16:9 crop", "Shorts 9:16 crop", "Square 1:1 crop"), 0).apply { visibility = View.GONE }
+        muteSpinner = makeSpinner(listOf("Keep original audio", "Mute original audio"), 0).apply { visibility = View.GONE }
+        speedSpinner = makeSpinner(listOf("0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x"), 2).apply { visibility = View.GONE }
+        brightnessSpinner = makeSpinner(listOf("-0.2", "-0.1", "0.0", "+0.1", "+0.2"), 2).apply { visibility = View.GONE }
+        contrastSpinner = makeSpinner(listOf("-0.2", "-0.1", "0.0", "+0.1", "+0.2"), 2).apply { visibility = View.GONE }
+        frameRateSpinner = makeSpinner(listOf("Source FPS", "30 FPS max", "60 FPS max"), 0).apply { visibility = View.GONE }
+        workflowSummary = label("AI ফলাফল এখানে দেখানো হবে।", 13f, Color.rgb(135, 224, 190))
+        metadataPanel.addView(workflowSummary); page.addView(metadataPanel)
 
-        val statusCard = sectionCard("SYSTEM STATUS", "Live workflow feedback")
-        statusText = label("Ready — প্রথমে ভিডিও নির্বাচন করুন।", 13f, Color.rgb(140, 231, 188), true)
-        statusCard.addView(statusText)
-        page.addView(statusCard)
-        page.addView(label(
-            "নিরাপত্তা: Gemini analysis শেষে cloud video copy delete হবে। YouTube upload তোমার অনুমোদনের পর হবে। Privacy ডিফল্ট Private।",
-            11f, Color.rgb(132, 146, 168)
-        ))
+        val youtubeCard = sectionCard("03  YOUTUBE CHANNEL", "একবার Google account connect করুন")
+        youtubeAccountText = label("●  YouTube: Not connected", 14f, Color.rgb(255, 204, 130), true); youtubeCard.addView(youtubeAccountText)
+        youtubeCard.addView(button("Google / YouTube Connect", Color.rgb(177, 83, 39)) { connectYouTube() })
+        youtubeCard.addView(button("Channel Dashboard + Latest Videos", Color.rgb(34, 103, 133)) { loadYouTubeDashboard() })
+        channelDashboardText = label("Channel dashboard এখনো load হয়নি।", 12f, Color.rgb(190, 202, 220)); youtubeCard.addView(channelDashboardText)
+        privacySpinner = makeSpinner(listOf("Private"), 0).apply { visibility = View.GONE }
+        uploadButton = button("EDITED VIDEO  •  YOUTUBE-এ UPLOAD", Color.rgb(0, 155, 119)) { uploadToYouTube() }.apply { visibility = View.GONE }
+        youtubeCard.addView(uploadButton); page.addView(youtubeCard)
 
-        // Internal render controls stay hidden; AI chooses their values.
-        trimStartInput = edit("0")
-        trimEndInput = edit("0")
-        watermarkInput = edit("Anil Roy 0.2").apply { setText("Anil Roy 0.2") }
-        captionInput = edit("")
-        captionPositionSpinner = makeSpinner(listOf("Top", "Center", "Bottom"), 2)
-        rotateSpinner = makeSpinner(listOf("0°", "90°", "180°", "270°"), 0)
-        cropSpinner = makeSpinner(listOf("Original", "YouTube 16:9 crop", "Shorts 9:16 crop", "Square 1:1 crop"), 0)
-        muteSpinner = makeSpinner(listOf("Keep original audio", "Mute original audio"), 0)
-        speedSpinner = makeSpinner(listOf("0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x"), 2)
-        brightnessSpinner = makeSpinner(listOf("-0.2", "-0.1", "0.0", "+0.1", "+0.2"), 2)
-        contrastSpinner = makeSpinner(listOf("-0.2", "-0.1", "0.0", "+0.1", "+0.2"), 2)
-        frameRateSpinner = makeSpinner(listOf("Source FPS", "30 FPS max", "60 FPS max"), 0)
+        val statusCard = sectionCard("LIVE STATUS", "AI কাজের অগ্রগতি ও error")
+        statusText = label("Ready — Gemini Key পরীক্ষা করে ভিডিও দিন।", 13f, Color.rgb(140, 231, 188), true)
+        statusCard.addView(statusText); page.addView(statusCard)
+        page.addView(label("YouTube upload-এর আগে permission লাগবে। ভিডিও upload default Private থাকবে।", 11f, Color.rgb(132, 146, 168)))
         setContentView(scroll)
     }
 
