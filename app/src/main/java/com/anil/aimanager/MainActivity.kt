@@ -135,23 +135,34 @@ class MainActivity : ComponentActivity() {
     private val youtubeAuthorizationLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        if (result.resultCode != Activity.RESULT_OK || result.data == null) {
-            status("YouTube permission অনুমোদন করা হয়নি। Connect আবার চাপুন।")
+        val returnedIntent = result.data
+        if (returnedIntent == null) {
+            status(
+                "Google permission window থেকে কোনো result আসেনি (resultCode=${result.resultCode}). " +
+                    "Google Play Services, internet ও OAuth client-এর package/SHA1 পরীক্ষা করে Connect আবার চাপুন।"
+            )
         } else {
             try {
                 val authResult = Identity.getAuthorizationClient(this)
-                    .getAuthorizationResultFromIntent(result.data!!)
+                    .getAuthorizationResultFromIntent(returnedIntent)
                 val token = authResult.accessToken
+                val granted = authResult.grantedScopes.orEmpty()
+                val missing = listOf(YOUTUBE_SCOPE, YOUTUBE_READ_SCOPE).filterNot { granted.contains(it) }
                 if (token.isNullOrBlank()) {
-                    status("Google permission ফিরেছে, কিন্তু access token পাওয়া যায়নি। আবার Connect চাপুন।")
+                    status("Google token দেয়নি (resultCode=${result.resultCode})। Permission সম্পূর্ণ অনুমোদন হয়নি।")
+                } else if (missing.isNotEmpty()) {
+                    youtubeAccessToken = null
+                    status("YouTube-এর প্রয়োজনীয় permission পাওয়া যায়নি: ${missing.joinToString()}। Connect আবার করে সব permission Allow করুন।")
                 } else {
                     youtubeAccessToken = token
                     verifyYouTubeConnection(token)
                 }
             } catch (e: ApiException) {
-                status("Google authorization error ${e.statusCode}: ${e.message ?: "আবার চেষ্টা করুন"}")
+                youtubeAccessToken = null
+                status("Google authorization error ${e.statusCode}: ${googleAuthError(e)}")
             } catch (e: Exception) {
-                status("YouTube permission result error: ${e.message ?: "আবার চেষ্টা করুন"}")
+                youtubeAccessToken = null
+                status("YouTube permission result error (resultCode=${result.resultCode}): ${e.message ?: "আবার চেষ্টা করুন"}")
             }
         }
     }
@@ -385,7 +396,7 @@ class MainActivity : ComponentActivity() {
             status("আগে ভিডিও নির্বাচন করুন।")
             return
         }
-        val key = geminiKeyInput.text.toString().trim()
+        val key = normalizeGeminiApiKey(geminiKeyInput.text.toString())
         if (key.isBlank()) {
             status("ভিডিওর দৃশ্য বুঝে AI edit করার জন্য Gemini API key প্রয়োজন।")
             return
@@ -505,6 +516,7 @@ class MainActivity : ComponentActivity() {
             setRequestProperty("X-Goog-Upload-Header-Content-Length", size.toString())
             setRequestProperty("X-Goog-Upload-Header-Content-Type", mimeType)
             setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("x-goog-api-key", apiKey)
         }
         val metadata = JSONObject().put(
             "file",
@@ -530,6 +542,7 @@ class MainActivity : ComponentActivity() {
             setRequestProperty("Content-Type", mimeType)
             setRequestProperty("X-Goog-Upload-Offset", "0")
             setRequestProperty("X-Goog-Upload-Command", "upload, finalize")
+            setRequestProperty("x-goog-api-key", apiKey)
         }
         val input = contentResolver.openInputStream(uri)
             ?: throw IllegalStateException("ভিডিও ফাইল পড়া যাচ্ছে না।")
@@ -591,13 +604,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun getGeminiVideoFile(apiKey: String, fileName: String): JSONObject {
-        val key = URLEncoder.encode(apiKey, "UTF-8")
         val safeName = fileName.split("/").last()
-        val connection = (URL("https://generativelanguage.googleapis.com/v1beta/files/$safeName?key=$key")
+        val connection = (URL("https://generativelanguage.googleapis.com/v1beta/files/$safeName")
             .openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 20000
             readTimeout = 20000
+            setRequestProperty("x-goog-api-key", apiKey)
         }
         val code = connection.responseCode
         val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
@@ -609,13 +622,13 @@ class MainActivity : ComponentActivity() {
 
     private fun deleteGeminiVideoFile(apiKey: String, fileName: String) {
         try {
-            val key = URLEncoder.encode(apiKey, "UTF-8")
             val safeName = fileName.split("/").last()
-            val connection = (URL("https://generativelanguage.googleapis.com/v1beta/files/$safeName?key=$key")
+            val connection = (URL("https://generativelanguage.googleapis.com/v1beta/files/$safeName")
                 .openConnection() as HttpURLConnection).apply {
                 requestMethod = "DELETE"
                 connectTimeout = 15000
                 readTimeout = 15000
+                setRequestProperty("x-goog-api-key", apiKey)
             }
             connection.responseCode
             connection.disconnect()
@@ -624,10 +637,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun normalizeGeminiApiKey(raw: String): String {
+        var value = raw.trim()
+        value = value.removePrefix("GEMINI_API_KEY=").removePrefix("API_KEY=").trim()
+        if (value.length >= 2 &&
+            ((value.first() == '"' && value.last() == '"') ||
+             (value.first() == '\'' && value.last() == '\''))) {
+            value = value.substring(1, value.length - 1).trim()
+        }
+        return value.filterNot { it == '\\r' || it == '\\n' }.trim()
+    }
+
     private fun testGeminiApiKey() {
-        val key = geminiKeyInput.text.toString().trim()
+        val key = normalizeGeminiApiKey(geminiKeyInput.text.toString())
         if (key.isBlank()) {
             status("Gemini API Key field-এ key দিন।")
+            return
+        }
+        if (key.length < 20) {
+            status("Gemini key খুব ছোট মনে হচ্ছে। সম্পূর্ণ API key দিন; quotes বা GEMINI_API_KEY= prefix দেবেন না।")
             return
         }
         status("Gemini API Key পরীক্ষা হচ্ছে...")
@@ -642,12 +670,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun findGeminiVideoModel(apiKey: String): String {
-        val key = URLEncoder.encode(apiKey, "UTF-8")
-        val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models?key=$key")
+        val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models")
             .openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 20000
             readTimeout = 25000
+            setRequestProperty("x-goog-api-key", apiKey)
         }
         val code = connection.responseCode
         val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
@@ -690,7 +718,6 @@ class MainActivity : ComponentActivity() {
         videoFileUri: String,
         videoMimeType: String
     ): JSONObject {
-        val key = URLEncoder.encode(apiKey, "UTF-8")
         val model = findGeminiVideoModel(apiKey)
 
         val prompt = """
@@ -726,13 +753,14 @@ class MainActivity : ComponentActivity() {
         val requestBody = JSONObject()
             .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
             .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/$model:generateContent?key=$key")
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/$model:generateContent")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
             connectTimeout = 25000
             readTimeout = 60000
             setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("x-goog-api-key", apiKey)
         }
         conn.outputStream.use { it.write(requestBody.toString().toByteArray(Charsets.UTF_8)) }
         val code = conn.responseCode
