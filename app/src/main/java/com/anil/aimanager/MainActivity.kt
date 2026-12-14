@@ -15,6 +15,8 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Environment
 import android.provider.MediaStore
 import android.text.InputType
@@ -1195,7 +1197,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun connectYouTube() {
-        status("Google-এর YouTube upload ও channel permission চাওয়া হচ্ছে...")
+        checkGooglePlayServices()
+        requestYouTubeAuthorization(retryCount = 0)
+    }
+
+    private fun requestYouTubeAuthorization(retryCount: Int) {
+        status(if (retryCount == 0) {
+            "Google-এর YouTube permission চাওয়া হচ্ছে..."
+        } else {
+            "Google Play Services একবার retry করা হচ্ছে..."
+        })
         val request = AuthorizationRequest.builder()
             .setRequestedScopes(
                 listOf(
@@ -1203,6 +1214,7 @@ class MainActivity : ComponentActivity() {
                     Scope(YOUTUBE_READ_SCOPE)
                 )
             )
+            .setPrompt(AuthorizationRequest.Prompt.SELECT_ACCOUNT)
             .build()
 
         Identity.getAuthorizationClient(this)
@@ -1232,7 +1244,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
             .addOnFailureListener { error ->
-                status("YouTube authorization failed: ${googleAuthError(error)}")
+                val code = (error as? ApiException)?.statusCode
+                if (code == 8 && retryCount == 0) {
+                    status("Google Play Services temporary internal error (8)। একবার স্বয়ংক্রিয় retry হচ্ছে...")
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        requestYouTubeAuthorization(retryCount = 1)
+                    }, 1800L)
+                } else {
+                    status("YouTube authorization failed: ${googleAuthError(error)}")
+                }
             }
     }
 
