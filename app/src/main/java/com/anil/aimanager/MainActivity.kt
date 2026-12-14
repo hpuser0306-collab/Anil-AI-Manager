@@ -35,6 +35,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.Clock
 import androidx.media3.common.MediaItem
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
@@ -45,6 +47,9 @@ import androidx.media3.effect.Crop
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultAssetLoaderFactory
+import androidx.media3.transformer.DefaultDecoderFactory
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
@@ -110,6 +115,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var autoEditButton: Button
     private lateinit var uploadButton: Button
     private lateinit var workflowSummary: TextView
+    private lateinit var generatedTitleText: TextView
+    private lateinit var generatedDescriptionText: TextView
     private lateinit var metadataPanel: LinearLayout
     private var isShortsOutput: Boolean = false
 
@@ -177,60 +184,105 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun buildScreen() {
+        window.statusBarColor = Color.rgb(7, 12, 24)
+        window.navigationBarColor = Color.rgb(7, 12, 24)
+
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 24, 20, 28)
+            setPadding(18, 18, 18, 28)
             setBackgroundColor(Color.rgb(7, 12, 24))
         }
-        val scroll = ScrollView(this).apply { clipToPadding = false; setPadding(0, 0, 0, 12); addView(page) }
-        val hero = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 8, 0, 18) }
+        val scroll = ScrollView(this).apply {
+            clipToPadding = false
+            setPadding(0, 0, 0, 12)
+            addView(page)
+        }
+
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(2, 8, 2, 18)
+        }
         val mark = TextView(this).apply {
-            text = "A"; textSize = 42f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            text = "A"
+            textSize = 42f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
             setTypeface(android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD))
-            background = rounded(Color.rgb(17, 105, 220), 22); elevation = 8f
-            layoutParams = LinearLayout.LayoutParams(76, 76).apply { rightMargin = 14 }
+            background = rounded(Color.rgb(17, 105, 220), 20)
+            elevation = 7f
+            layoutParams = LinearLayout.LayoutParams(70, 70).apply { rightMargin = 14 }
         }
         hero.addView(mark)
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         brand.addView(label("ANIL AI STUDIO", 23f, Color.WHITE, true))
-        brand.addView(label("AUTO VIDEO EDITOR  •  CREATOR DASHBOARD", 10f, Color.rgb(115, 190, 255), true))
-        hero.addView(brand); page.addView(hero)
+        brand.addView(label("AI VIDEO EDITOR  •  CREATOR WORKSPACE", 10f, Color.rgb(105, 190, 255), true))
+        hero.addView(brand)
+        page.addView(hero)
 
-        val intro = sectionCard("YOUR AI EDITOR", "একটি ভিডিও দিন — বাকি কাজ AI করবে")
-        intro.addView(label("ভিডিও বিশ্লেষণ • Long/Shorts শনাক্ত • স্বয়ংক্রিয় edit • SEO • MP4 export", 13f, Color.rgb(190, 205, 226)))
+        val intro = sectionCard("AI VIDEO WORKSPACE", "একটি ভিডিও দিন — AI বাকি কাজ করবে")
+        intro.addView(label(
+            "Smart scene analysis  •  Auto cut  •  Visual balance  •  SEO  •  MP4 export",
+            12f, Color.rgb(190, 205, 226)
+        ))
+        val capabilityRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        capabilityRow1.addView(featureChip("SMART CUT"))
+        capabilityRow1.addView(featureChip("COLOR"))
+        capabilityRow1.addView(featureChip("HOOK CAPTION"))
+        intro.addView(capabilityRow1)
+        val capabilityRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        capabilityRow2.addView(featureChip("THUMBNAIL"))
+        capabilityRow2.addView(featureChip("YOUTUBE SEO"))
+        capabilityRow2.addView(featureChip("MP4 EXPORT"))
+        intro.addView(capabilityRow2)
         page.addView(intro)
 
-        val aiCard = sectionCard("01  GEMINI AI", "একবার API Key দিন, পরে সেভ থাকবে")
-        geminiKeyInput = edit("Gemini API Key paste করুন")
+        val aiCard = sectionCard("01  AI ENGINE", "Gemini key একবার save ও test করুন")
+        geminiKeyInput = edit("Gemini API Key")
         geminiKeyInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        val savedKey = getSharedPreferences("anil_ai_private_prefs", Context.MODE_PRIVATE).getString("gemini_api_key", "").orEmpty()
+        val savedKey = getSharedPreferences("anil_ai_private_prefs", Context.MODE_PRIVATE)
+            .getString("gemini_api_key", "").orEmpty()
         if (savedKey.isNotBlank()) geminiKeyInput.setText(savedKey)
         aiCard.addView(geminiKeyInput)
-        aiCard.addView(button("Gemini Key Save & Test", Color.rgb(45, 83, 128)) { testGeminiApiKey() })
+        aiCard.addView(button("SAVE & TEST AI ENGINE", Color.rgb(48, 91, 143)) {
+            testGeminiApiKey()
+        })
         page.addView(aiCard)
 
-        val sourceCard = sectionCard("02  START WITH ONE VIDEO", "Select করলেই AI analysis ও editing শুরু হবে")
-        sourceCard.addView(button("＋  ভিডিও দিন — AUTO EDIT START", Color.rgb(0, 155, 119)) {
-            if (normalizeGeminiApiKey(geminiKeyInput.text.toString()).isBlank()) status("আগে Gemini API Key Save & Test করুন।")
-            else videoPicker.launch(arrayOf("video/*"))
+        val sourceCard = sectionCard("02  NEW EDIT PROJECT", "ভিডিও নির্বাচন করলেই AI analysis ও edit শুরু হবে")
+        sourceCard.addView(button("＋  IMPORT VIDEO  •  START AI EDIT", Color.rgb(0, 155, 119)) {
+            val key = normalizeGeminiApiKey(geminiKeyInput.text.toString()).ifBlank {
+                getSharedPreferences("anil_ai_private_prefs", Context.MODE_PRIVATE)
+                    .getString("gemini_api_key", "").orEmpty()
+            }
+            if (key.isBlank()) {
+                status("আগে AI Engine-এ Gemini Key save ও test করুন।")
+            } else {
+                videoPicker.launch(arrayOf("video/*"))
+            }
         })
-        selectedText = label("এখনো কোনো ভিডিও দেওয়া হয়নি", 13f, Color.rgb(202, 214, 232)); sourceCard.addView(selectedText)
+        selectedText = label("No video selected", 13f, Color.rgb(197, 212, 233))
+        sourceCard.addView(selectedText)
         previewPlayerView = PlayerView(this).apply {
             useController = true
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 190).apply { topMargin = 10; bottomMargin = 4 }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 190
+            ).apply { topMargin = 10; bottomMargin = 4 }
             setBackgroundColor(Color.BLACK)
         }
-        sourceCard.addView(previewPlayerView); page.addView(sourceCard)
+        sourceCard.addView(previewPlayerView)
+        page.addView(sourceCard)
 
         topicInput = edit("").apply { visibility = View.GONE }
-        metadataPanel = sectionCard("AI RESULT", "Analysis and SEO result").apply { visibility = View.GONE }
-        titleInput = edit("YouTube title").apply { visibility = View.GONE }
-        descriptionInput = edit("YouTube description", multiline = true).apply { visibility = View.GONE }
-        tagsInput = edit("Tags").apply { visibility = View.GONE }
-        thumbnailPreview = thumbnailPreview().apply { visibility = View.GONE }
+        titleInput = edit("").apply { visibility = View.GONE }
+        descriptionInput = edit("", multiline = true).apply { visibility = View.GONE }
+        tagsInput = edit("").apply { visibility = View.GONE }
         trimStartInput = edit("0").apply { visibility = View.GONE }
         trimEndInput = edit("0").apply { visibility = View.GONE }
-        watermarkInput = edit("Anil Roy 0.2").apply { setText("Anil Roy 0.2"); visibility = View.GONE }
+        watermarkInput = edit("Anil Roy 0.2").apply {
+            setText("Anil Roy 0.2")
+            visibility = View.GONE
+        }
         captionInput = edit("").apply { visibility = View.GONE }
         captionPositionSpinner = makeSpinner(listOf("Top", "Center", "Bottom"), 2).apply { visibility = View.GONE }
         rotateSpinner = makeSpinner(listOf("0°", "90°", "180°", "270°"), 0).apply { visibility = View.GONE }
@@ -240,24 +292,53 @@ class MainActivity : ComponentActivity() {
         brightnessSpinner = makeSpinner(listOf("-0.2", "-0.1", "0.0", "+0.1", "+0.2"), 2).apply { visibility = View.GONE }
         contrastSpinner = makeSpinner(listOf("-0.2", "-0.1", "0.0", "+0.1", "+0.2"), 2).apply { visibility = View.GONE }
         frameRateSpinner = makeSpinner(listOf("Source FPS", "30 FPS max", "60 FPS max"), 0).apply { visibility = View.GONE }
-        autoEditButton = button("AI AUTO EDIT", Color.rgb(0, 155, 119)) { runAiAutoEdit() }.apply { visibility = View.GONE }
-        workflowSummary = label("AI ফলাফল এখানে দেখানো হবে।", 13f, Color.rgb(135, 224, 190))
-        metadataPanel.addView(workflowSummary); page.addView(metadataPanel)
+        autoEditButton = button("AI AUTO EDIT", Color.rgb(0, 155, 119)) {
+            runAiAutoEdit()
+        }.apply { visibility = View.GONE }
 
-        val youtubeCard = sectionCard("03  YOUTUBE CHANNEL", "একবার Google account connect করুন")
-        youtubeAccountText = label("●  YouTube: Not connected", 14f, Color.rgb(255, 204, 130), true); youtubeCard.addView(youtubeAccountText)
-        youtubeCard.addView(button("Google / YouTube Connect", Color.rgb(177, 83, 39)) { connectYouTube() })
-        youtubeCard.addView(button("Google Play Services পরীক্ষা / Update", Color.rgb(45, 72, 105)) { checkGooglePlayServices() })
-        youtubeCard.addView(button("Channel Dashboard + Latest Videos", Color.rgb(34, 103, 133)) { loadYouTubeDashboard() })
-        channelDashboardText = label("Channel dashboard এখনো load হয়নি।", 12f, Color.rgb(190, 202, 220)); youtubeCard.addView(channelDashboardText)
+        metadataPanel = sectionCard("03  AI EDIT REPORT", "Analysis, selected clip and generated YouTube details")
+            .apply { visibility = View.GONE }
+        workflowSummary = label("AI report will appear here.", 13f, Color.rgb(140, 225, 194))
+        generatedTitleText = label("", 13f, Color.WHITE, true)
+        generatedDescriptionText = label("", 12f, Color.rgb(188, 204, 225))
+        thumbnailPreview = thumbnailPreview().apply { visibility = View.GONE }
+        metadataPanel.addView(workflowSummary)
+        metadataPanel.addView(label("GENERATED TITLE", 10f, Color.rgb(105, 183, 255), true))
+        metadataPanel.addView(generatedTitleText)
+        metadataPanel.addView(label("DESCRIPTION & SEO", 10f, Color.rgb(105, 183, 255), true))
+        metadataPanel.addView(generatedDescriptionText)
+        metadataPanel.addView(thumbnailPreview)
+        page.addView(metadataPanel)
+
+        val youtubeCard = sectionCard("04  YOUTUBE STUDIO", "Google account, channel dashboard and private upload")
+        youtubeAccountText = label("●  YouTube not connected", 14f, Color.rgb(255, 204, 130), true)
+        youtubeCard.addView(youtubeAccountText)
+        youtubeCard.addView(button("CONNECT YOUTUBE CHANNEL", Color.rgb(177, 83, 39)) {
+            connectYouTube()
+        })
+        youtubeCard.addView(button("CHECK GOOGLE PLAY SERVICES", Color.rgb(45, 72, 105)) {
+            checkGooglePlayServices()
+        })
+        youtubeCard.addView(button("CHANNEL DASHBOARD  •  LATEST VIDEOS", Color.rgb(34, 103, 133)) {
+            loadYouTubeDashboard()
+        })
+        channelDashboardText = label("Channel dashboard is not loaded yet.", 12f, Color.rgb(190, 202, 220))
+        youtubeCard.addView(channelDashboardText)
         privacySpinner = makeSpinner(listOf("Private"), 0).apply { visibility = View.GONE }
-        uploadButton = button("EDITED VIDEO  •  YOUTUBE-এ UPLOAD", Color.rgb(0, 155, 119)) { uploadToYouTube() }.apply { visibility = View.GONE }
-        youtubeCard.addView(uploadButton); page.addView(youtubeCard)
+        uploadButton = button("UPLOAD EDITED VIDEO  •  PRIVATE", Color.rgb(0, 155, 119)) {
+            uploadToYouTube()
+        }.apply { visibility = View.GONE }
+        youtubeCard.addView(uploadButton)
+        page.addView(youtubeCard)
 
-        val statusCard = sectionCard("LIVE STATUS", "AI কাজের অগ্রগতি ও error")
-        statusText = label("Ready — Gemini Key পরীক্ষা করে ভিডিও দিন।", 13f, Color.rgb(140, 231, 188), true)
-        statusCard.addView(statusText); page.addView(statusCard)
-        page.addView(label("YouTube upload-এর আগে permission লাগবে। ভিডিও upload default Private থাকবে।", 11f, Color.rgb(132, 146, 168)))
+        val statusCard = sectionCard("LIVE STATUS", "Current operation and useful error details")
+        statusText = label("Ready — save and test Gemini, then import a video.", 13f, Color.rgb(140, 231, 188), true)
+        statusCard.addView(statusText)
+        page.addView(statusCard)
+        page.addView(label(
+            "Your original video stays unchanged. AI exports a separate MP4. YouTube upload stays Private and only starts after you press Upload.",
+            11f, Color.rgb(132, 146, 168)
+        ))
         setContentView(scroll)
     }
 
@@ -283,6 +364,22 @@ class MainActivity : ComponentActivity() {
             addView(label(title, 12f, Color.rgb(105, 183, 255), true))
             addView(label(subtitle, 11f, Color.rgb(145, 161, 184)))
         }
+
+    private fun featureChip(text: String): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = 9f
+            setTextColor(Color.rgb(170, 220, 255))
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(10, 7, 10, 7)
+            background = rounded(Color.rgb(27, 55, 88), 18)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = 6; topMargin = 6; bottomMargin = 4 }
+        }
+
     private fun makeSpinner(options: List<String>, selected: Int = 0): Spinner =
         Spinner(this).apply {
             val spinnerAdapter = object : ArrayAdapter<String>(
@@ -414,7 +511,9 @@ class MainActivity : ComponentActivity() {
             status("আগে ভিডিও নির্বাচন করুন।")
             return
         }
-        val key = normalizeGeminiApiKey(geminiKeyInput.text.toString())
+        val key = normalizeGeminiApiKey(geminiKeyInput.text.toString()).ifBlank {
+            getSharedPreferences("anil_ai_private_prefs", Context.MODE_PRIVATE).getString("gemini_api_key", "").orEmpty()
+        }
         if (key.isBlank()) {
             status("ভিডিওর দৃশ্য বুঝে AI edit করার জন্য Gemini API key প্রয়োজন।")
             return
@@ -422,7 +521,7 @@ class MainActivity : ComponentActivity() {
         autoEditButton.isEnabled = false
         uploadButton.visibility = View.GONE
         metadataPanel.visibility = View.GONE
-        status("ভিডিওর তথ্য ও sample frame বিশ্লেষণ হচ্ছে...")
+        status("ভিডিওর duration, resolution ও format পরীক্ষা হচ্ছে...")
         val topic = topicInput.text.toString().trim()
         worker.execute {
             try {
@@ -476,6 +575,8 @@ class MainActivity : ComponentActivity() {
                     thumbnailPreview.setImageBitmap(BitmapFactory.decodeFile(thumb.absolutePath))
                     thumbnailPreview.visibility = View.VISIBLE
                     metadataPanel.visibility = View.VISIBLE
+                    generatedTitleText.text = title
+                    generatedDescriptionText.text = "$description\n\nTags: $tagText"
                     workflowSummary.text = buildString {
                         append("AI analysis complete\n")
                         append("Format: ").append(if (shorts) "YouTube Shorts" else "Long-form video")
@@ -598,12 +699,17 @@ class MainActivity : ComponentActivity() {
         var state = fileObject.optString("state")
         var currentFile = fileObject
         var attempts = 0
-        while (state.isNotBlank() && state != "ACTIVE" && state != "FAILED" && attempts < 60) {
-            status("Gemini video processing হচ্ছে...")
-            Thread.sleep(3000L)
-            currentFile = getGeminiVideoFile(apiKey, fileName)
-            state = currentFile.optString("state")
-            attempts++
+        try {
+            while (state != "ACTIVE" && state != "FAILED" && attempts < 60) {
+                status("Gemini video processing হচ্ছে... (§{attempts + 1}/60)")
+                Thread.sleep(3000L)
+                currentFile = getGeminiVideoFile(apiKey, fileName)
+                state = currentFile.optString("state")
+                attempts++
+            }
+        } catch (e: Exception) {
+            deleteGeminiVideoFile(apiKey, fileName)
+            throw e
         }
         if (state != "ACTIVE") {
             deleteGeminiVideoFile(apiKey, fileName)
@@ -680,7 +786,7 @@ class MainActivity : ComponentActivity() {
                 val model = findGeminiVideoModel(key)
                 verifyGeminiTextGeneration(key, model)
                 getSharedPreferences("anil_ai_private_prefs", Context.MODE_PRIVATE).edit().putString("gemini_api_key", key).apply()
-                status("Gemini API ও model test সফল। $model — Key app-এর private storage-এ সেভ হয়েছে।")
+                status("Gemini text + vision test সফল। $model — Key private app storage-এ সেভ হয়েছে।")
             } catch (e: Exception) {
                 status("Gemini API Key test failed: ${e.message ?: "API key, quota ও internet পরীক্ষা করুন"}")
             }
@@ -707,7 +813,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val models = JSONObject(body).optJSONArray("models")
-            ?: throw IllegalStateException("Google API model list দেয়নি।")
+            ?: throw IllegalStateException("Google API model list পাওয়া যায়নি।")
         val supported = mutableSetOf<String>()
         for (i in 0 until models.length()) {
             val item = models.getJSONObject(i)
@@ -720,43 +826,53 @@ class MainActivity : ComponentActivity() {
             val lower = name.lowercase(Locale.ROOT)
             val isCurrentFlash = lower.startsWith("models/gemini-") &&
                 lower.contains("flash") &&
-                (lower.contains("3.5") || lower.contains("3.8") || lower.contains("3.7") || lower.contains("3.1") || lower.contains("3-flash"))
-            val excluded = listOf("tts", "text-to-speech", "audio", "embedding", "aqa",
-                "image-generation", "imagen", "veo", "live", "robotics")
-                .any { lower.contains(it) }
-            if (canGenerate && isCurrentFlash && !excluded) supported.add(name)
+                (lower.contains("3.8") || lower.contains("3.6") || lower.contains("3.5"))
+            val nonVisionModel = listOf(
+                "tts", "text-to-speech", "audio", "transcribe", "embedding",
+                "aqa", "image-generation", "imagen", "veo", "live", "robotics"
+            ).any { lower.contains(it) }
+            if (canGenerate && isCurrentFlash && !nonVisionModel) supported.add(name)
         }
 
-        // Gemini 2.5 Flash was retired for new projects. Prefer the current model explicitly
-        // recommended by Google for new projects; use only model IDs returned by this API key.
         val preferred = listOf(
-            "models/gemini-3.5-flash-lite",
             "models/gemini-3.8-flash",
-            "models/gemini-3.5-flash",
-            "models/gemini-3.7-flash",
-            "models/gemini-3.1-flash-lite",
-            "models/gemini-3-flash-preview"
+            "models/gemini-3.5-flash-lite",
+            "models/gemini-3.6-flash"
         )
         return preferred.firstOrNull { supported.contains(it) }
-            ?: supported.firstOrNull { it.contains("gemini-3.5-flash-lite", true) }
             ?: supported.firstOrNull { it.contains("gemini-3.8-flash", true) }
-            ?: supported.firstOrNull { it.contains("gemini-3.5-flash", true) }
-            ?: supported.firstOrNull { it.contains("gemini-3.7-flash", true) }
-            ?: supported.firstOrNull { it.contains("gemini-3.1-flash", true) }
-            ?: supported.firstOrNull { it.contains("gemini-3-flash", true) }
+            ?: supported.firstOrNull { it.contains("gemini-3.5-flash-lite", true) }
+            ?: supported.firstOrNull { it.contains("gemini-3.6-flash", true) }
             ?: throw IllegalStateException(
-                "এই API Key-তে নতুন video-capable Gemini 3 Flash model পাওয়া যায়নি। Google AI Studio-তে gemini-3.5-flash-lite বা gemini-3.8-flash access ও quota পরীক্ষা করুন।"
+                "এই API Key-তে বর্তমান video-capable Gemini Flash model পাওয়া যায়নি। AI Studio-তে Gemini 3.8 Flash বা 3.5 Flash-Lite access ও quota পরীক্ষা করুন।"
             )
     }
 
     private fun verifyGeminiTextGeneration(apiKey: String, model: String) {
+        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        Canvas(bitmap).drawColor(Color.rgb(80, 140, 220))
+        val imageBytes = java.io.ByteArrayOutputStream().use { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
+            out.toByteArray()
+        }
+        bitmap.recycle()
+
+        val imagePart = JSONObject().put(
+            "inline_data",
+            JSONObject()
+                .put("mime_type", "image/jpeg")
+                .put("data", android.util.Base64.encodeToString(imageBytes, android.util.Base64.NO_WRAP))
+        )
         val body = JSONObject()
             .put("contents", JSONArray().put(
-                JSONObject().put("parts", JSONArray().put(
-                    JSONObject().put("text", "Reply with exactly OK.")
-                ))
+                JSONObject().put(
+                    "parts",
+                    JSONArray()
+                        .put(JSONObject().put("text", "Look at this test image. Reply with exactly OK."))
+                        .put(imagePart)
+                )
             ))
-            .put("generationConfig", JSONObject().put("maxOutputTokens", 8))
+            .put("generationConfig", JSONObject().put("maxOutputTokens", 16))
         val connection = (URL("https://generativelanguage.googleapis.com/v1beta/$model:generateContent")
             .openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -774,8 +890,16 @@ class MainActivity : ComponentActivity() {
         if (resultCode !in 200..299) {
             val detail = try {
                 JSONObject(resultBody).optJSONObject("error")?.optString("message").orEmpty()
-            } catch (_: Exception) { resultBody.take(250) }
-            throw IllegalStateException("Model $model HTTP $resultCode: ${detail.ifBlank { resultBody.take(250) }}")
+            } catch (_: Exception) { resultBody.take(300) }
+            throw IllegalStateException("Vision test $model HTTP $resultCode: ${detail.ifBlank { resultBody.take(300) }}")
+        }
+        val candidateText = try {
+            JSONObject(resultBody).getJSONArray("candidates")
+                .getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+                .getJSONObject(0).optString("text")
+        } catch (_: Exception) { "" }
+        if (candidateText.isBlank()) {
+            throw IllegalStateException("Gemini model returned no vision-test response.")
         }
     }
 
@@ -980,7 +1104,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun trimVideo() {
+    private fun trimVideo(
+        safeMode: Boolean = false,
+        allowCompatibilityRetry: Boolean = true
+    ) {
         val uri = selectedVideo
         if (uri == null) {
             status("আগে ভিডিও নির্বাচন করুন।")
@@ -989,113 +1116,205 @@ class MainActivity : ComponentActivity() {
         val startMs = (trimStartInput.text.toString().toLongOrNull() ?: 0L) * 1000L
         val endSec = trimEndInput.text.toString().toLongOrNull()
         if (endSec == null || endSec * 1000L <= startMs) {
-            status("Trim শেষের সময় শুরু থেকে বেশি দিন।")
+            status("AI trim range সঠিক নয়; আবার AI analysis চালান।")
             return
         }
-        status("Video trim export শুরু হয়েছে...")
-        val output = File(cacheDir, "anil_edited_${System.currentTimeMillis()}.mp4")
-        val mediaItem = MediaItem.Builder()
-            .setUri(uri)
-            .setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder()
-                    .setStartPositionMs(startMs)
-                    .setEndPositionMs(endSec * 1000L)
-                    .build()
-            ).build()
 
-        val videoEffects = mutableListOf<androidx.media3.common.Effect>()
-        val audioProcessors = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
-        val rotation = when (rotateSpinner.selectedItemPosition) {
-            1 -> 90f
-            2 -> 180f
-            3 -> 270f
-            else -> 0f
-        }
-        if (rotation != 0f) {
-            videoEffects.add(
-                ScaleAndRotateTransformation.Builder()
-                    .setRotationDegrees(rotation)
-                    .build()
-            )
-        }
+        val output = File(
+            cacheDir,
+            "anil_edited_${System.currentTimeMillis()}${if (safeMode) "_compat" else ""}.mp4"
+        )
+        output.delete()
+        status(
+            if (safeMode) "Compatibility export চলছে — decoder fallback, 30 FPS এবং basic trim..."
+            else "AI edited MP4 export হচ্ছে — hardware/software decoder fallback enabled..."
+        )
 
-        when (cropSpinner.selectedItemPosition) {
-            1 -> videoEffects.add(Crop(-1f, 1f, -0.5625f, 0.5625f))
-            2 -> videoEffects.add(Crop(-0.3164f, 0.3164f, -1f, 1f))
-            3 -> videoEffects.add(Crop(-0.75f, 0.75f, -0.75f, 0.75f))
-        }
+        try {
+            val mediaItem = MediaItem.Builder()
+                .setUri(uri)
+                .setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(startMs)
+                        .setEndPositionMs(endSec * 1000L)
+                        .build()
+                ).build()
 
-        val brightness = brightnessSpinner.selectedItem.toString().toFloatOrNull() ?: 0f
-        if (brightness != 0f) videoEffects.add(Brightness(brightness))
+            val videoEffects = mutableListOf<androidx.media3.common.Effect>()
+            val audioProcessors = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
 
-        val contrast = contrastSpinner.selectedItem.toString().toFloatOrNull() ?: 0f
-        if (contrast != 0f) videoEffects.add(Contrast(contrast))
+            if (!safeMode) {
+                val rotation = when (rotateSpinner.selectedItemPosition) {
+                    1 -> 90f
+                    2 -> 180f
+                    3 -> 270f
+                    else -> 0f
+                }
+                if (rotation != 0f) {
+                    videoEffects.add(
+                        ScaleAndRotateTransformation.Builder()
+                            .setRotationDegrees(rotation)
+                            .build()
+                    )
+                }
 
-        val watermark = watermarkInput.text.toString().trim()
-        if (watermark.isNotBlank()) {
-            val watermarkBitmap = createWatermarkBitmap(watermark)
-            videoEffects.add(
-                OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(watermarkBitmap)))
-            )
-        }
+                when (cropSpinner.selectedItemPosition) {
+                    1 -> videoEffects.add(Crop(-1f, 1f, -0.5625f, 0.5625f))
+                    2 -> videoEffects.add(Crop(-0.3164f, 0.3164f, -1f, 1f))
+                    3 -> videoEffects.add(Crop(-0.75f, 0.75f, -0.75f, 0.75f))
+                }
 
-        val caption = captionInput.text.toString().trim()
-        if (caption.isNotBlank()) {
-            val captionBitmap = createCaptionBitmap(caption, captionPositionSpinner.selectedItemPosition)
-            videoEffects.add(
-                OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(captionBitmap)))
-            )
-        }
+                val brightness = brightnessSpinner.selectedItem.toString().toFloatOrNull() ?: 0f
+                if (brightness != 0f) videoEffects.add(Brightness(brightness))
 
-        val speed = speedSpinner.selectedItem.toString()
-            .removeSuffix("x").toFloatOrNull() ?: 1f
-        if (speed != 1f) {
-            val provider = object : SpeedProvider {
-                override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
-                override fun getSpeed(timeUs: Long): Float = speed
-            }
-            @Suppress("DEPRECATION")
-            val linkedSpeedEffects = Effects.createExperimentalSpeedChangingEffect(provider)
-            audioProcessors.add(linkedSpeedEffects.first)
-            videoEffects.add(linkedSpeedEffects.second)
-        }
+                val contrast = contrastSpinner.selectedItem.toString().toFloatOrNull() ?: 0f
+                if (contrast != 0f) videoEffects.add(Contrast(contrast))
 
-        val editedItemBuilder = EditedMediaItem.Builder(mediaItem)
-            .setEffects(Effects(audioProcessors, videoEffects))
+                val watermark = watermarkInput.text.toString().trim()
+                if (watermark.isNotBlank()) {
+                    val watermarkBitmap = createWatermarkBitmap(watermark)
+                    videoEffects.add(
+                        OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(watermarkBitmap)))
+                    )
+                }
 
-        when (frameRateSpinner.selectedItemPosition) {
-            1 -> editedItemBuilder.setFrameRate(30)
-            2 -> editedItemBuilder.setFrameRate(60)
-        }
+                val caption = captionInput.text.toString().trim()
+                if (caption.isNotBlank()) {
+                    val captionBitmap = createCaptionBitmap(caption, captionPositionSpinner.selectedItemPosition)
+                    videoEffects.add(
+                        OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(captionBitmap)))
+                    )
+                }
 
-        if (muteSpinner.selectedItemPosition == 1) {
-            editedItemBuilder.setRemoveAudio(true)
-        }
-        val editedItem = editedItemBuilder.build()
-
-        val transformer = Transformer.Builder(this)
-            .addListener(object : Transformer.Listener {
-                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    trimmedVideo = output
-                    try {
-                        exportedVideoUri = saveExportToGallery(output)
-                        uploadButton.visibility = View.VISIBLE
-                    status("AI edit export সম্পন্ন! ভিডিও review করে YouTube-এ upload করুন।")
-                    } catch (e: Exception) {
-                        status("Export সম্পন্ন, কিন্তু Gallery-তে সেভ হয়নি: ${e.message ?: "ফাইল app storage-এ আছে"}")
+                val speed = speedSpinner.selectedItem.toString()
+                    .removeSuffix("x").toFloatOrNull() ?: 1f
+                if (speed != 1f) {
+                    val provider = object : SpeedProvider {
+                        override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+                        override fun getSpeed(timeUs: Long): Float = speed
                     }
+                    @Suppress("DEPRECATION")
+                    val linkedSpeedEffects = Effects.createExperimentalSpeedChangingEffect(provider)
+                    audioProcessors.add(linkedSpeedEffects.first)
+                    videoEffects.add(linkedSpeedEffects.second)
                 }
+            }
 
-                override fun onError(
-                    composition: Composition,
-                    exportResult: ExportResult,
-                    exportException: ExportException
-                ) {
-                    uploadButton.visibility = View.GONE
-                    status("AI edit export error: ${exportException.message}")
+            val editedItemBuilder = EditedMediaItem.Builder(mediaItem)
+                .setEffects(Effects(audioProcessors, videoEffects))
+
+            if (safeMode) {
+                editedItemBuilder.setFrameRate(30)
+            } else {
+                when (frameRateSpinner.selectedItemPosition) {
+                    1 -> editedItemBuilder.setFrameRate(30)
+                    2 -> editedItemBuilder.setFrameRate(60)
                 }
-            }).build()
-        transformer.start(editedItem, output.absolutePath)
+            }
+            if (muteSpinner.selectedItemPosition == 1) {
+                editedItemBuilder.setRemoveAudio(true)
+            }
+            val editedItem = editedItemBuilder.build()
+
+            val decoderFactory = DefaultDecoderFactory.Builder(this)
+                .setEnableDecoderFallback(true)
+                .setShouldConfigureOperatingRate(false)
+                .build()
+            val assetLoaderFactory = DefaultAssetLoaderFactory(
+                this,
+                decoderFactory,
+                Clock.DEFAULT,
+                null
+            )
+            val encoderFactory = DefaultEncoderFactory.Builder(this)
+                .setEnableFallback(true)
+                .build()
+
+            val transformer = Transformer.Builder(this)
+                .setAssetLoaderFactory(assetLoaderFactory)
+                .setEncoderFactory(encoderFactory)
+                .setVideoMimeType(MimeTypes.VIDEO_H264)
+                .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .setEnsureFileStartsOnVideoFrameEnabled(true)
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        trimmedVideo = output
+                        uploadButton.visibility = View.VISIBLE
+                        try {
+                            exportedVideoUri = saveExportToGallery(output)
+                            status(
+                                if (safeMode) {
+                                    "Compatibility export সফল। MP4 Movies/Anil AI Manager-এ save হয়েছে; YouTube Private upload প্রস্তুত।"
+                                } else {
+                                    "AI edit export সফল। MP4 Gallery-তে save হয়েছে; YouTube upload প্রস্তুত।"
+                                }
+                            )
+                        } catch (_: Exception) {
+                            status("MP4 export সফল; Gallery copy হয়নি। Edited file app storage-এ আছে এবং upload করা যাবে।")
+                        }
+                        if (safeMode) {
+                            workflowSummary.text = workflowSummary.text.toString() +
+                                "\nCompatibility mode: 30 FPS basic export used for device stability."
+                        }
+                    }
+
+                    override fun onError(
+                        composition: Composition,
+                        exportResult: ExportResult,
+                        exportException: ExportException
+                    ) {
+                        output.delete()
+                        if (allowCompatibilityRetry && !safeMode && shouldRetryCompatibilityExport(exportException)) {
+                            uploadButton.visibility = View.GONE
+                            status("Hardware codec সমস্যা হয়েছে। Decoder fallback দিয়ে 30 FPS compatibility export একবার retry হচ্ছে...")
+                            Handler(Looper.getMainLooper()).postDelayed({
+                                trimVideo(safeMode = true, allowCompatibilityRetry = false)
+                            }, 900L)
+                        } else {
+                            trimmedVideo = null
+                            uploadButton.visibility = View.GONE
+                            status(friendlyExportError(exportException, safeMode))
+                        }
+                    }
+                }).build()
+
+            transformer.start(editedItem, output.absolutePath)
+        } catch (e: Exception) {
+            output.delete()
+            if (allowCompatibilityRetry && !safeMode) {
+                status("Export setup error হয়েছে; basic compatibility export retry হচ্ছে...")
+                Handler(Looper.getMainLooper()).postDelayed({
+                    trimVideo(safeMode = true, allowCompatibilityRetry = false)
+                }, 900L)
+            } else {
+                uploadButton.visibility = View.GONE
+                status("MP4 export শুরু হয়নি: ${e.message ?: "unsupported effect বা codec configuration"}")
+            }
+        }
+    }
+
+    private fun shouldRetryCompatibilityExport(error: ExportException): Boolean {
+        return error.errorCode in setOf(3001, 3002, 3003, 4001, 4002) ||
+            error.message.orEmpty().contains("decoder", true) ||
+            error.message.orEmpty().contains("codec", true) ||
+            error.message.orEmpty().contains("c2.qti", true)
+    }
+
+    private fun friendlyExportError(error: ExportException, safeMode: Boolean): String {
+        val code = error.errorCode
+        val reason = when (code) {
+            3001 -> "ভিডিও decoder শুরু করা যায়নি"
+            3002 -> "ভিডিও frame decode করা যায়নি"
+            3003 -> "ভিডিওর codec/format এই ডিভাইসে সমর্থিত নয়"
+            4001 -> "ভিডিও encoder শুরু করা যায়নি"
+            4002 -> "ভিডিও encoding ব্যর্থ হয়েছে"
+            6001 -> "Audio processing ব্যর্থ হয়েছে"
+            else -> "MP4 export ব্যর্থ হয়েছে"
+        }
+        val codec = Regex("name=([^,}]+)").find(error.message.orEmpty())?.groupValues?.getOrNull(1)
+        val codecDetail = codec?.let { " • codec: $it" }.orEmpty()
+        val mode = if (safeMode) "Compatibility retry-ও ব্যর্থ হয়েছে" else "Compatibility retry করা প্রয়োজন"
+        return "$reason (Media3 $code)$codecDetail। $mode। Original video অক্ষত আছে। অন্য MP4/H.264 source দিয়ে আবার চেষ্টা করুন।"
     }
 
     private fun createCaptionBitmap(text: String, position: Int): Bitmap {
@@ -1197,8 +1416,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun connectYouTube() {
-        checkGooglePlayServices()
-        requestYouTubeAuthorization(retryCount = 0)
+        if (checkGooglePlayServices()) {
+            requestYouTubeAuthorization(retryCount = 0)
+        }
     }
 
     private fun requestYouTubeAuthorization(retryCount: Int) {
@@ -1245,13 +1465,14 @@ class MainActivity : ComponentActivity() {
             }
             .addOnFailureListener { error ->
                 val code = (error as? ApiException)?.statusCode
-                if (code == 8 && retryCount == 0) {
-                    status("Google Play Services temporary internal error (8)। একবার স্বয়ংক্রিয় retry হচ্ছে...")
+                if ((code == 8 || code == 7) && retryCount < 2) {
+                    val delayMs = if (retryCount == 0) 1800L else 4200L
+                    status("Google Play Services temporary error ($code)। ${retryCount + 1}/2 automatic retry হচ্ছে...")
                     Handler(Looper.getMainLooper()).postDelayed({
-                        requestYouTubeAuthorization(retryCount = 1)
-                    }, 1800L)
+                        requestYouTubeAuthorization(retryCount = retryCount + 1)
+                    }, delayMs)
                 } else {
-                    status("YouTube authorization failed: ${googleAuthError(error)}")
+                    status("YouTube authorization failed after retry: ${googleAuthError(error)}")
                 }
             }
     }
@@ -1288,27 +1509,28 @@ class MainActivity : ComponentActivity() {
         return when (apiException?.statusCode) {
             10 -> "DEVELOPER_ERROR (10)। Package name ও এই APK-এর SHA1 Google Cloud Android OAuth client-এ মিলিয়ে নিন।"
             7 -> "NETWORK_ERROR (7)। Internet connection পরীক্ষা করুন।"
-            8 -> "INTERNAL_ERROR (8)। Google Play Services internal failure। Play Services পরীক্ষা/Update করুন, Google account sync দেখুন, ফোন restart করে আবার Connect করুন। শুধু APK code বদলে নিশ্চিত fix সম্ভব নয়."
+            8 -> "INTERNAL_ERROR (8)। Google Play Services internal error। অ্যাপ দুইবার retry করেছে। Play Store/Google Play Services update, Google Account sync, ফোন restart এবং OAuth Test User/Android SHA-1 মিলিয়ে দেখুন."
             13 -> "ERROR (13): ${message.ifBlank { "Google authorization ব্যর্থ হয়েছে" }}"
             12501 -> "SIGN_IN_CANCELLED (12501)। Permission flow বাতিল হয়েছে।"
             else -> "${apiException?.statusCode?.let { "Code $it — " }.orEmpty()}${message.ifBlank { "Google OAuth configuration পরীক্ষা করুন" }}"
         }
     }
 
-    private fun checkGooglePlayServices() {
+    private fun checkGooglePlayServices(): Boolean {
         val availability = GoogleApiAvailability.getInstance()
         val result = availability.isGooglePlayServicesAvailable(this)
         val version = try {
             packageManager.getPackageInfo("com.google.android.gms", 0).versionName ?: "unknown"
         } catch (_: Exception) { "not installed" }
         if (result == com.google.android.gms.common.ConnectionResult.SUCCESS) {
-            status("Google Play Services OK • version $version. এখন Google / YouTube Connect আবার চেষ্টা করুন। Error 8 থাকলে Google account sync ও Play Services update পরীক্ষা করে ফোন restart দিন।")
-        } else {
-            status("Google Play Services সমস্যা: ${availability.getErrorString(result)} (code $result) • version $version")
-            if (availability.isUserResolvableError(result)) {
-                availability.getErrorDialog(this, result, 9001)?.show()
-            }
+            status("Google Play Services OK • version ${version}. YouTube authorization শুরু হচ্ছে...")
+            return true
         }
+        status("Google Play Services সমস্যা: ${availability.getErrorString(result)} (code $result) • version $version")
+        if (availability.isUserResolvableError(result)) {
+            availability.getErrorDialog(this, result, 9001)?.show()
+        }
+        return false
     }
 
     private fun loadYouTubeDashboard() {
@@ -1539,7 +1761,7 @@ class MainActivity : ComponentActivity() {
         val responseText = (if (code in 200..299) put.inputStream else put.errorStream)
             ?.bufferedReader()?.use { it.readText() } ?: ""
         put.disconnect()
-        if (code !in 200..299) throw IllegalStateException("YouTube upload error HTTP $code")
+        if (code !in 200..299) throw IllegalStateException("YouTube upload error HTTP $code: ${responseText.take(400)}")
         return JSONObject(responseText).optString("id").ifBlank {
             throw IllegalStateException("Upload হয়েছে, কিন্তু video ID পাওয়া যায়নি")
         }
