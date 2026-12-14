@@ -636,7 +636,7 @@ class MainActivity : ComponentActivity() {
                 val model = findGeminiVideoModel(key)
                 status("Gemini API Key valid। Supported video model: $model")
             } catch (e: Exception) {
-                status("Gemini API Key test failed: \${e.message ?: "API key, quota ও internet পরীক্ষা করুন"}")
+                status("Gemini API Key test failed: ${e.message ?: "API key, quota ও internet পরীক্ষা করুন"}")
             }
         }
     }
@@ -657,7 +657,7 @@ class MainActivity : ComponentActivity() {
             val detail = try {
                 JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
             } catch (_: Exception) { body.take(300) }
-            throw IllegalStateException("Gemini API HTTP $code: \${detail.ifBlank { body.take(300) }}")
+            throw IllegalStateException("Gemini API HTTP $code: ${detail.ifBlank { body.take(300) }}")
         }
         val models = JSONObject(body).optJSONArray("models")
             ?: throw IllegalStateException("Google API model list দেয়নি।")
@@ -1122,7 +1122,7 @@ class MainActivity : ComponentActivity() {
                                 IntentSenderRequest.Builder(pendingIntent.intentSender).build()
                             )
                         } catch (e: Exception) {
-                            status("Google permission screen চালু হয়নি: \${e.message ?: "আবার চেষ্টা করুন"}")
+                            status("Google permission screen চালু হয়নি: ${e.message ?: "আবার চেষ্টা করুন"}")
                         }
                     }
                 } else {
@@ -1136,7 +1136,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             .addOnFailureListener { error ->
-                status("YouTube authorization failed: \${googleAuthError(error)}")
+                status("YouTube authorization failed: ${googleAuthError(error)}")
             }
     }
 
@@ -1156,12 +1156,12 @@ class MainActivity : ComponentActivity() {
                 val channelName = items.getJSONObject(0)
                     .optJSONObject("snippet")?.optString("title").orEmpty()
                 runOnUiThread {
-                    youtubeAccountText.text = "YouTube: Connected — \${channelName.ifBlank { "Channel verified" }}"
+                    youtubeAccountText.text = "YouTube: Connected — ${channelName.ifBlank { "Channel verified" }}"
                     status("YouTube account এবং API permission সফলভাবে connected হয়েছে।")
                 }
             } catch (e: Exception) {
                 youtubeAccessToken = null
-                status("YouTube API check failed: \${e.message ?: "Google Cloud setup পরীক্ষা করুন"}")
+                status("YouTube API check failed: ${e.message ?: "Google Cloud setup পরীক্ষা করুন"}")
             }
         }
     }
@@ -1173,9 +1173,9 @@ class MainActivity : ComponentActivity() {
             10 -> "DEVELOPER_ERROR (10)। Package name ও এই APK-এর SHA1 Google Cloud Android OAuth client-এ মিলিয়ে নিন।"
             7 -> "NETWORK_ERROR (7)। Internet connection পরীক্ষা করুন।"
             8 -> "INTERNAL_ERROR (8)। Google Play Services update করে আবার চেষ্টা করুন।"
-            13 -> "ERROR (13): \${message.ifBlank { "Google authorization ব্যর্থ হয়েছে" }}"
+            13 -> "ERROR (13): ${message.ifBlank { "Google authorization ব্যর্থ হয়েছে" }}"
             12501 -> "SIGN_IN_CANCELLED (12501)। Permission flow বাতিল হয়েছে।"
-            else -> "\${apiException?.statusCode?.let { "Code $it — " }.orEmpty()}\${message.ifBlank { "Google OAuth configuration পরীক্ষা করুন" }}"
+            else -> "${apiException?.statusCode?.let { "Code $it — " }.orEmpty()}${message.ifBlank { "Google OAuth configuration পরীক্ষা করুন" }}"
         }
     }
 
@@ -1240,7 +1240,7 @@ class MainActivity : ComponentActivity() {
                     status("Channel dashboard update হয়েছে।")
                 }
             } catch (e: Exception) {
-                status("Dashboard load হয়নি: \${e.message ?: "আবার Connect করুন"}")
+                status("Dashboard load হয়নি: ${e.message ?: "আবার Connect করুন"}")
             }
         }
     }
