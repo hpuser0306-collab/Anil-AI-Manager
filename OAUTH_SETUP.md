@@ -15,13 +15,13 @@ The app does not include a shared API key. Never send your key, Google password 
 1. In Google Cloud Console, select the same project you will use for the app.
 2. Enable **YouTube Data API v3**.
 3. Configure the OAuth consent screen / Google Auth Platform audience. During development, use Testing mode and add the Google account you will connect as a test user.
-4. Under Credentials, create an **Android OAuth client**:
+4. Under Google Auth Platform → Clients, create an **Android OAuth client**:
    - Package name: `com.anil.aimanager`
    - SHA-1: use the SHA1 from `build-signing-fingerprint.txt` inside the exact APK artifact you install.
 5. Install the APK from that same artifact.
-6. In the app, press **YouTube account Connect** and approve YouTube upload and read-only channel permissions. The app then calls the authenticated channel endpoint to verify the connection.
+6. In the app, press **YouTube account Connect**. Choose the Google account that owns the channel and approve both requested YouTube scopes. The app then calls the authenticated channel endpoint to verify the connection. If you dismiss the consent window or deny either permission, the app will remain disconnected and show the Google result code.
 
-This build uses Google Play services AuthorizationClient rather than the deprecated GoogleSignIn / GoogleAuthUtil account-token flow. No Web OAuth client ID is required for this on-device authorization flow; a Web client is only needed for a separate backend/server authorization-code design.
+This build uses Google Play services AuthorizationClient rather than the deprecated GoogleSignIn / GoogleAuthUtil account-token flow. The Android OAuth client must match the installed APK's package and SHA-1. If the app returns no authorization result, retry and complete the Google consent screen rather than closing it.
 
 ## Troubleshooting
 
@@ -54,3 +54,12 @@ The older v0.5.1 APK was signed using a previous ephemeral CI key. To move to v0
 - YouTube SEO improves relevance and metadata quality but cannot guarantee search rankings, views or virality.
 - Upload happens only after the user presses Upload. Privacy defaults to Private.
 - CI build success verifies compilation and APK packaging, not full on-device QA.
+
+
+## Current v0.5.3 connection checks
+
+- Gemini key input removes surrounding quotes, a pasted `GEMINI_API_KEY=` / `API_KEY=` prefix, and whitespace before testing.
+- Gemini requests pass the key in the `x-goog-api-key` request header, not in the URL.
+- If Google returns HTTP 400 with `API_KEY_INVALID`, the supplied key is not valid for the Gemini API. The app cannot generate or repair a Google key. Replace it with a valid key from the eligible Google AI Studio project that owns the enabled Gemini API. Never share the key in chat or screenshots.
+- A YouTube authorization result reports the Google result/status code and checks whether both YouTube scopes were granted.
+- For HTTP 403 from YouTube, check that YouTube Data API v3 is enabled for the same Google Cloud project and that the account is listed as an OAuth test user while the consent screen is in Testing mode.
