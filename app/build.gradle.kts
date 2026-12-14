@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.anil.aimanager"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.anil.aimanager"
