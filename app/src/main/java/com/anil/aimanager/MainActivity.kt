@@ -1274,6 +1274,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun checkGooglePlayServices() {
+        val availability = GoogleApiAvailability.getInstance()
+        val result = availability.isGooglePlayServicesAvailable(this)
+        val version = try {
+            packageManager.getPackageInfo("com.google.android.gms", 0).versionName ?: "unknown"
+        } catch (_: Exception) { "not installed" }
+        if (result == com.google.android.gms.common.ConnectionResult.SUCCESS) {
+            status("Google Play Services OK • version $version. যদি OAuth error 8 থাকে, ফোন restart করে Google account ও Play Services update দিয়ে আবার Connect করুন।")
+        } else {
+            status("Google Play Services সমস্যা: ${availability.getErrorString(result)} (code $result) • version $version")
+            if (availability.isUserResolvableError(result)) {
+                availability.getErrorDialog(this, result, 9001)?.show()
+            }
+        }
+    }
+
     private fun loadYouTubeDashboard() {
         val token = youtubeAccessToken
         if (token.isNullOrBlank()) {
