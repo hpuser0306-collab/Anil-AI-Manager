@@ -314,6 +314,7 @@ class MainActivity : ComponentActivity() {
         metadataPanel.addView(label("DESCRIPTION & SEO", 10f, Color.rgb(105, 183, 255), true))
         metadataPanel.addView(generatedDescriptionText)
         metadataPanel.addView(thumbnailPreview)
+        metadataPanel.addView(button("SAVE THUMBNAIL TO GALLERY", Color.rgb(34, 103, 133)) { saveThumbnailToGallery() })
         page.addView(metadataPanel)
 
         val youtubeCard = sectionCard("04  YOUTUBE STUDIO", "Google account, channel dashboard and private upload")
@@ -1167,6 +1168,44 @@ class MainActivity : ComponentActivity() {
             return out
         } finally {
             retriever.release()
+        }
+    }
+
+    private fun saveThumbnailToGallery() {
+        val source = thumbnailFile
+        if (source == null || !source.exists()) {
+            status("আগে AI thumbnail তৈরি করুন।")
+            return
+        }
+        worker.execute {
+            try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, "Anil_AI_Thumbnail_${System.currentTimeMillis()}.jpg")
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Anil AI Studio")
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                }
+                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("Gallery image তৈরি করা যায়নি")
+                try {
+                    contentResolver.openOutputStream(uri, "w")?.use { output ->
+                        source.inputStream().use { input -> input.copyTo(output) }
+                    } ?: throw IllegalStateException("Gallery output stream পাওয়া যায়নি")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        contentResolver.update(uri, ContentValues().apply {
+                            put(MediaStore.Images.Media.IS_PENDING, 0)
+                        }, null, null)
+                    }
+                    status("Thumbnail Gallery → Pictures/Anil AI Studio-তে save হয়েছে।")
+                } catch (e: Exception) {
+                    contentResolver.delete(uri, null, null)
+                    throw e
+                }
+            } catch (e: Exception) {
+                status("Thumbnail save হয়নি: ${e.message ?: "আবার চেষ্টা করুন"}")
+            }
         }
     }
 
