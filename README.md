@@ -65,3 +65,14 @@ See [OAUTH_SETUP.md](OAUTH_SETUP.md) for API keys, Google Cloud and YouTube OAut
 - Added an in-app installed APK SHA-1 diagnostic to the Google OAuth Error 10 message.
 - Incremented Android versionCode to 14 and versionName to 0.8.0.
 - This is not yet an independent multi-layer editor; music beds, independent audio/video tracks, keyframes and advanced effects remain future work.
+
+
+## v0.9.0 — AI Editing Master milestone
+
+- Gemini video analysis now returns an explicit Shorts/long-form classification.
+- Shorts classification is accepted only for vertical or square source footage up to 180 seconds; landscape footage remains long-form to avoid destructive auto-cropping.
+- Gemini selects a representative thumbnail timestamp from within the chosen edit segment; the thumbnail is extracted from that moment rather than always using the first second.
+- The AI edit report displays the selected thumbnail timestamp and clarifies that export preserves source resolution instead of falsely advertising upscaled footage as true 4K.
+- Generated descriptions surface extracted hashtags separately from YouTube search tags.
+
+This is an incremental editor milestone, not a claim that advanced multi-track compositing, motion tracking, beat-sync, or true AI scene-by-scene montage editing is already complete.
