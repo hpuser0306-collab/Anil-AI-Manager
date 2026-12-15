@@ -11,8 +11,8 @@ android {
         applicationId = "com.anil.aimanager"
         minSdk = 24
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.7.1"
+        versionCode = 14
+        versionName = "0.8.0"
     }
 
     compileOptions {

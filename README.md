@@ -30,7 +30,7 @@ Native Android app (Kotlin), package: `com.anil.aimanager`.
 ## Important limits
 
 - Gemini video analysis depends on model availability, video format/size, quotas and network conditions.
-- Editing is automated single-clip editing, not yet a full desktop-class multi-track editor. Multi-scene montage, beat-sync, motion tracking, keyframes, timed animated captions, audio mixing, stabilization, chroma key and advanced color grading remain unimplemented.
+- The dedicated Timeline Editor now supports multiple sequential video clips, per-clip trim/reorder/preview, project-wide aspect ratio, rotation, speed, brightness, contrast, caption/watermark overlays and MP4 export. It is a first timeline milestone, not yet a complete desktop-class multi-track NLE: independent overlay/audio tracks, beat-sync, motion tracking, keyframes, timed animated captions, stabilization, chroma key and advanced color grading remain unimplemented.
 - Shorts selection preserves source framing; subject-aware reframing is not implemented.
 - Search ranking, views and virality cannot be guaranteed by metadata.
 - YouTube upload only occurs after the user presses Upload. Privacy defaults to Private.
@@ -54,3 +54,14 @@ See [OAUTH_SETUP.md](OAUTH_SETUP.md) for API keys, Google Cloud and YouTube OAut
 - HTTP 503 and 429 now show concise guidance instead of raw JSON.
 - YouTube authorization retries Google Play Services Error 7/8 up to three times with increasing delays. Error 8 is distinguished from OAuth SHA-1 mismatch (Error 10).
 - External Google service availability cannot be guaranteed by app code.
+
+
+## v0.8.0 — Timeline editor foundation
+
+- Added a separate Timeline Editor screen for importing multiple videos at once.
+- Added per-clip preview, trim-in/trim-out, move up/down and remove controls.
+- Added project-wide aspect ratio presets, rotation, speed, brightness, contrast, caption and watermark controls.
+- Added sequential multi-clip composition and MP4 export using Media3 Transformer.
+- Added an in-app installed APK SHA-1 diagnostic to the Google OAuth Error 10 message.
+- Incremented Android versionCode to 14 and versionName to 0.8.0.
+- This is not yet an independent multi-layer editor; music beds, independent audio/video tracks, keyframes and advanced effects remain future work.
