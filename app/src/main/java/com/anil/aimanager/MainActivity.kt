@@ -274,6 +274,10 @@ class MainActivity : ComponentActivity() {
         sourceCard.addView(previewPlayerView)
         page.addView(sourceCard)
 
+        page.addView(button("OPEN PRO TIMELINE EDITOR  •  MULTI-CLIP", Color.rgb(34, 103, 133)) {
+            startActivity(Intent(this, TimelineEditorActivity::class.java))
+        })
+
         topicInput = edit("").apply { visibility = View.GONE }
         titleInput = edit("").apply { visibility = View.GONE }
         descriptionInput = edit("", multiline = true).apply { visibility = View.GONE }
@@ -1549,6 +1553,30 @@ class MainActivity : ComponentActivity() {
                 youtubeAccessToken = null
                 status("YouTube API check failed: ${e.message ?: "Google Cloud setup পরীক্ষা করুন"}")
             }
+        }
+    }
+
+
+    private fun currentSigningSha1(): String {
+        return try {
+            @Suppress("DEPRECATION")
+            val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                packageManager.getPackageInfo(
+                    packageName,
+                    PackageManager.GET_SIGNING_CERTIFICATES
+                ).signingInfo?.apkContentsSigners
+            } else {
+                packageManager.getPackageInfo(
+                    packageName,
+                    PackageManager.GET_SIGNATURES
+                ).signatures
+            }
+            val certificate = signatures?.firstOrNull()?.toByteArray()
+                ?: return "Unavailable"
+            val digest = java.security.MessageDigest.getInstance("SHA-1").digest(certificate)
+            digest.joinToString(":") { byte -> "%02X".format(byte) }
+        } catch (e: Exception) {
+            "Unavailable (${e.message ?: "package signature read failed"})"
         }
     }
 
