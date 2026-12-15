@@ -553,7 +553,7 @@ class MainActivity : ComponentActivity() {
                 val requestedFormat = plan.optString("output_format", "auto").lowercase(Locale.ROOT)
                 // Keep the original framing: landscape footage is never mislabeled as Shorts.
                 val shorts = sourceCanBeShorts && (endSec - startSec) <= 180L &&
-                    requestedFormat in setOf("shorts", "long", "auto")
+                    requestedFormat in setOf("shorts", "auto")
                 val thumbnailSec = plan.optDouble("thumbnail_sec", (startSec + endSec) / 2.0)
                     .toLong().coerceIn(startSec, (endSec - 1L).coerceAtLeast(startSec))
                 val title = plan.optString("title").trim()
