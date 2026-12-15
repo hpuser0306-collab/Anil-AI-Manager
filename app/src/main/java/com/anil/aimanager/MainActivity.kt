@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
@@ -1584,7 +1585,7 @@ class MainActivity : ComponentActivity() {
         val message = error.message.orEmpty()
         val apiException = error as? ApiException
         return when (apiException?.statusCode) {
-            10 -> "DEVELOPER_ERROR (10)। Package name ও এই APK-এর SHA1 Google Cloud Android OAuth client-এ মিলিয়ে নিন।"
+            10 -> "DEVELOPER_ERROR (10)। Google Cloud Android OAuth client-এ Package: $packageName এবং Installed APK SHA-1: ${currentSigningSha1()} হুবহু মিলিয়ে নিন।"
             7 -> "NETWORK_ERROR (7)। Internet connection পরীক্ষা করুন।"
             8 -> "INTERNAL_ERROR (8)। Google Play Services-এর internal error; এটি SHA-1 mismatch নয় (সেটি Error 10)। অ্যাপ ৩ বার retry করেছে। Play Store থেকে Google Play Services update করুন, ফোন restart করে পরে আবার Connect দিন."
             13 -> "ERROR (13): ${message.ifBlank { "Google authorization ব্যর্থ হয়েছে" }}"
