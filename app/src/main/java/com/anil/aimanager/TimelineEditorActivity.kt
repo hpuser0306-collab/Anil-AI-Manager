@@ -19,7 +19,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
+import android.app.AlertDialog
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -49,7 +49,7 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
 
-@UnstableApi
+@OptIn(UnstableApi::class)
 class TimelineEditorActivity : ComponentActivity() {
 
     private data class Clip(
