@@ -549,7 +549,13 @@ class MainActivity : ComponentActivity() {
                 var endSec = plan.optDouble("end_sec", durationSeconds.toDouble())
                     .toLong().coerceIn(startSec + 1L, durationSeconds)
                 if (endSec <= startSec) endSec = durationSeconds
-                val shorts = facts.height >= facts.width && (endSec - startSec) <= 180L
+                val sourceCanBeShorts = facts.height >= facts.width
+                val requestedFormat = plan.optString("output_format", "auto").lowercase(Locale.ROOT)
+                // Keep the original framing: landscape footage is never mislabeled as Shorts.
+                val shorts = sourceCanBeShorts && (endSec - startSec) <= 180L &&
+                    requestedFormat in setOf("shorts", "long", "auto")
+                val thumbnailSec = plan.optDouble("thumbnail_sec", (startSec + endSec) / 2.0)
+                    .toLong().coerceIn(startSec, (endSec - 1L).coerceAtLeast(startSec))
                 val title = plan.optString("title").trim()
                     .ifBlank { "Anil Roy 0.2 | Video" }.take(100)
                 val description = plan.optString("description").trim()
@@ -562,7 +568,7 @@ class MainActivity : ComponentActivity() {
                 val brightness = plan.optDouble("brightness", 0.0).toFloat().coerceIn(-0.2f, 0.2f)
                 val contrast = plan.optDouble("contrast", 0.0).toFloat().coerceIn(-0.2f, 0.2f)
                 val speed = plan.optDouble("speed", 1.0).toFloat().coerceIn(0.5f, 2.0f)
-                val thumb = createThumbnail(uri, title)
+                val thumb = createThumbnail(uri, title, thumbnailSec)
 
                 runOnUiThread {
                     isShortsOutput = shorts
@@ -582,7 +588,8 @@ class MainActivity : ComponentActivity() {
                     thumbnailPreview.visibility = View.VISIBLE
                     metadataPanel.visibility = View.VISIBLE
                     generatedTitleText.text = title
-                    generatedDescriptionText.text = "$description\n\nTags: $tagText"
+                    val hashtags = Regex("#[\\p{L}\\p{N}_]+").findAll(description).map { it.value }.distinct().joinToString(" ")
+                    generatedDescriptionText.text = "$description\n\nHashtags: ${hashtags.ifBlank { "AI-selected relevant hashtags" }}\n\nTags: $tagText"
                     workflowSummary.text = buildString {
                         append("AI analysis complete\n")
                         append("Format: ").append(if (shorts) "YouTube Shorts" else "Long-form video")
@@ -988,17 +995,22 @@ class MainActivity : ComponentActivity() {
             Duration seconds: ${facts.durationMs / 1000L}
             Resolution: ${facts.width}x${facts.height}
             Use actual speech and audio where available. Do not invent dialogue, events, game outcomes, people, sponsors, or claims.
-            Choose a continuous segment that best represents the actual video and spoken context. If uncertain, use the full duration. For square or vertical videos, a selected Shorts segment must be no longer than 180 seconds.
+            Choose a continuous segment that best represents the actual video and spoken context. If uncertain, use the full duration.
+            Classify as "shorts" only when the source is already vertical or square and the selected segment is at most 180 seconds; otherwise classify as "long".
+            Choose thumbnail_sec inside the selected segment at a visually clear, expressive, representative moment (avoid black frames, transitions and blurry frames).
+            Recommend subtle edits only when they improve the actual footage. Preserve source quality and do not claim upscaling creates real detail.
             Return only valid JSON with these fields:
             summary (one concise factual sentence about visible content),
-            start_sec (integer), end_sec (integer),
+            start_sec (integer), end_sec (integer), output_format ("shorts" or "long"),
+            thumbnail_sec (integer within selected segment),
             title (max 95 characters, accurate and compelling),
-            description (useful natural description, no keyword stuffing, 2-3 relevant hashtags),
+            description (useful natural description, no keyword stuffing, include 3 relevant hashtags),
             tags (array of 8-15 accurate search tags),
             caption (short on-screen hook, max 5 words; empty if not suitable),
             brightness (one of -0.2,-0.1,0,0.1,0.2),
             contrast (one of -0.2,-0.1,0,0.1,0.2),
             speed (one of 0.75,1.0,1.25,1.5).
+            Never invent scenes, dialogue, outcomes, identities, sponsors or claims.
             Do not guarantee ranking, virality, views, or subscribers. Prioritize relevance, clarity and viewer intent.
             Do not use misleading clickbait.
         """.trimIndent()
@@ -1114,11 +1126,11 @@ class MainActivity : ComponentActivity() {
         return (0 until array.length()).joinToString(", ") { array.optString(it) }
     }
 
-    private fun createThumbnail(uri: Uri, topic: String): File {
+    private fun createThumbnail(uri: Uri, topic: String, timestampSeconds: Long): File {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(this, uri)
-            val frame = retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            val frame = retriever.getFrameAtTime(timestampSeconds.coerceAtLeast(0L) * 1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 ?: retriever.getFrameAtTime(0L)
                 ?: throw IllegalStateException("ভিডিও থেকে frame পাওয়া যায়নি")
             val targetWidth = 1280
