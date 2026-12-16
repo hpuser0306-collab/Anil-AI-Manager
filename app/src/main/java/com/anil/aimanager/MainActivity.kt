@@ -21,6 +21,11 @@ import android.os.Looper
 import android.os.Environment
 import android.provider.MediaStore
 import android.text.InputType
+import android.text.SpannableString
+import android.text.style.AbsoluteSizeSpan
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -39,6 +44,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.Clock
 import androidx.media3.common.MediaItem
+import androidx.media3.common.OverlaySettings
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
@@ -46,6 +52,8 @@ import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.Crop
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.StaticOverlaySettings
+import androidx.media3.effect.TextOverlay
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultAssetLoaderFactory
@@ -514,8 +522,10 @@ class MainActivity : ComponentActivity() {
     )
 
     private data class EditSegment(val startMs: Long, val endMs: Long)
+    private data class AiCaptionCue(val startMs: Long, val endMs: Long, val text: String)
 
     private var aiEditSegments: List<EditSegment> = emptyList()
+    private var aiCaptionCues: List<AiCaptionCue> = emptyList()
 
     private fun runAiAutoEdit() {
         val uri = selectedVideo
@@ -583,6 +593,23 @@ class MainActivity : ComponentActivity() {
                 val finalCuts = mergedCuts.take(10).ifEmpty {
                     listOf(EditSegment(startSec * 1000L, endSec * 1000L))
                 }
+                val requestedCaptions = plan.optJSONArray("captions")
+                val parsedCaptions = mutableListOf<AiCaptionCue>()
+                if (requestedCaptions != null) {
+                    for (i in 0 until minOf(requestedCaptions.length(), 100)) {
+                        val item = requestedCaptions.optJSONObject(i) ?: continue
+                        val cueStart = item.optDouble("start_sec", Double.NaN)
+                        val cueEnd = item.optDouble("end_sec", Double.NaN)
+                        val cueText = item.optString("text").trim().replace(Regex("\\s+"), " ")
+                        if (!cueStart.isFinite() || !cueEnd.isFinite() || cueText.isBlank()) continue
+                        val cueStartMs = (cueStart * 1000.0).toLong().coerceAtLeast(0L)
+                        val cueEndMs = (cueEnd * 1000.0).toLong().coerceAtMost(facts.durationMs)
+                        if (cueEndMs > cueStartMs && cueEndMs - cueStartMs <= 12_000L) {
+                            parsedCaptions.add(AiCaptionCue(cueStartMs, cueEndMs, cueText.take(100)))
+                        }
+                    }
+                }
+                val finalCaptions = parsedCaptions.sortedBy { it.startMs }.take(80)
                 val requestedThumbnailSec = plan.optDouble("thumbnail_sec", (startSec + endSec) / 2.0)
                     .toLong().coerceIn(startSec, (endSec - 1L).coerceAtLeast(startSec))
                 val thumbnailSec = if (finalCuts.any {
@@ -608,6 +635,7 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     isShortsOutput = shorts
                     aiEditSegments = finalCuts
+                    aiCaptionCues = finalCaptions
                     trimStartInput.setText((finalCuts.first().startMs / 1000L).toString())
                     trimEndInput.setText((finalCuts.last().endMs / 1000L).toString())
                     titleInput.setText(title)
@@ -637,6 +665,7 @@ class MainActivity : ComponentActivity() {
                             append("\n  ").append(index + 1).append(". ")
                             append(cut.startMs / 1000L).append("–").append(cut.endMs / 1000L).append(" sec")
                         }
+                        append("\nAuto subtitles: ").append(finalCaptions.size).append(" timed captions")
                         append("\nAI thumbnail frame: ").append(thumbnailSec).append(" sec")
                         append("\nExport profile: source resolution preserved; no artificial 4K upscaling")
                         append("\nScene summary: ").append(plan.optString("summary", "Full video and audio analyzed."))
@@ -1040,6 +1069,7 @@ class MainActivity : ComponentActivity() {
             Use actual speech and audio where available. Do not invent dialogue, events, game outcomes, people, sponsors, or claims.
             Choose an overall selected range that represents the actual video and spoken context. If uncertain, use the full duration.
             Then select 2-8 useful source ranges within that overall range for a professional highlight montage. Preserve sentence and dialogue continuity; do not cut a sentence mid-word. Use chronological order, avoid repeated moments and dead air, and return one continuous segment if a multi-cut montage would harm context or the video is already tightly edited.
+            Also transcribe audible speech into timed subtitle cues using start_sec and end_sec relative to the original uploaded video. Keep each cue short, use exact spoken words and the original language, split long speech into readable phrases, and return an empty captions array when speech is absent or unclear. Never fabricate speech.
             Classify as "shorts" only when the source is already vertical or square and the selected segment is at most 180 seconds; otherwise classify as "long".
             Choose thumbnail_sec inside the selected segment at a visually clear, expressive, representative moment (avoid black frames, transitions and blurry frames).
             Recommend subtle edits only when they improve the actual footage. Preserve source quality and do not claim upscaling creates real detail.
@@ -1047,6 +1077,7 @@ class MainActivity : ComponentActivity() {
             summary (one concise factual sentence about visible content),
             start_sec (integer), end_sec (integer), output_format ("shorts" or "long"),
             segments (array of objects with start_sec and end_sec, 2-8 best source ranges in chronological order),
+            captions (array of up to 80 objects with start_sec, end_sec, and text; exact audible speech only, concise subtitle phrases around 2-5 seconds, preserve the spoken language, never invent words, return [] if no clear speech),
             thumbnail_sec (integer inside one selected segment),
             title (max 95 characters, accurate and compelling),
             description (useful natural description, no keyword stuffing, include 3 relevant hashtags),
@@ -1292,7 +1323,7 @@ class MainActivity : ComponentActivity() {
                             .build()
                     ).build()
                 val builder = EditedMediaItem.Builder(mediaItem)
-                    .setEffects(buildEditEffects(safeMode))
+                    .setEffects(buildEditEffects(safeMode, segment))
                 if (safeMode) {
                     builder.setFrameRate(30)
                 } else {
@@ -1385,7 +1416,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun buildEditEffects(safeMode: Boolean): Effects {
+    private fun buildEditEffects(safeMode: Boolean, segment: EditSegment): Effects {
         val videoEffects = mutableListOf<androidx.media3.common.Effect>()
         val audioProcessors = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
         if (!safeMode) {
@@ -1417,6 +1448,18 @@ class MainActivity : ComponentActivity() {
                     createCaptionBitmap(caption, captionPositionSpinner.selectedItemPosition)
                 ))))
             }
+            val localCaptions = aiCaptionCues.mapNotNull { cue ->
+                val overlapStart = maxOf(cue.startMs, segment.startMs)
+                val overlapEnd = minOf(cue.endMs, segment.endMs)
+                if (overlapEnd - overlapStart < 250L) null else AiCaptionCue(
+                    overlapStart - segment.startMs,
+                    overlapEnd - segment.startMs,
+                    cue.text
+                )
+            }
+            if (localCaptions.isNotEmpty()) {
+                videoEffects.add(OverlayEffect(listOf(TimedCaptionTextOverlay(localCaptions))))
+            }
             val speed = speedSpinner.selectedItem.toString().removeSuffix("x").toFloatOrNull() ?: 1f
             if (speed != 1f) {
                 val provider = object : SpeedProvider {
@@ -1430,6 +1473,42 @@ class MainActivity : ComponentActivity() {
             }
         }
         return Effects(audioProcessors, videoEffects)
+    }
+
+    private inner class TimedCaptionTextOverlay(
+        private val cues: List<AiCaptionCue>
+    ) : TextOverlay() {
+        private val emptyCaption = SpannableString(" ")
+        private val overlaySettings = StaticOverlaySettings.Builder()
+            .setScale(0.88f, 0.88f)
+            .setBackgroundFrameAnchor(0f, -0.70f)
+            .setOverlayFrameAnchor(0f, 0f)
+            .build()
+
+        override fun getText(presentationTimeUs: Long): SpannableString {
+            val timeMs = presentationTimeUs / 1000L
+            val cue = cues.firstOrNull { timeMs >= it.startMs && timeMs < it.endMs }
+                ?: return emptyCaption
+            val text = SpannableString(cue.text)
+            if (text.isNotEmpty()) {
+                text.setSpan(ForegroundColorSpan(Color.WHITE), 0, text.length, SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
+                text.setSpan(BackgroundColorSpan(Color.argb(190, 0, 0, 0)), 0, text.length, SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
+                text.setSpan(AbsoluteSizeSpan(58, false), 0, text.length, SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
+                text.setSpan(StyleSpan(android.graphics.Typeface.BOLD), 0, text.length, SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            return text
+        }
+
+        override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+            val timeMs = presentationTimeUs / 1000L
+            val visible = cues.any { timeMs >= it.startMs && timeMs < it.endMs }
+            return StaticOverlaySettings.Builder()
+                .setAlphaScale(if (visible) 1f else 0f)
+                .setScale(0.88f, 0.88f)
+                .setBackgroundFrameAnchor(0f, -0.70f)
+                .setOverlayFrameAnchor(0f, 0f)
+                .build()
+        }
     }
 
     private fun shouldRetryCompatibilityExport(error: ExportException): Boolean {
