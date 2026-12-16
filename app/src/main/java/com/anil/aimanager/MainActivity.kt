@@ -52,6 +52,7 @@ import androidx.media3.transformer.DefaultAssetLoaderFactory
 import androidx.media3.transformer.DefaultDecoderFactory
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
@@ -512,6 +513,10 @@ class MainActivity : ComponentActivity() {
         val mimeType: String
     )
 
+    private data class EditSegment(val startMs: Long, val endMs: Long)
+
+    private var aiEditSegments: List<EditSegment> = emptyList()
+
     private fun runAiAutoEdit() {
         val uri = selectedVideo
         if (uri == null) {
@@ -555,8 +560,37 @@ class MainActivity : ComponentActivity() {
                 // Keep the original framing: landscape footage is never mislabeled as Shorts.
                 val shorts = sourceCanBeShorts && (endSec - startSec) <= 180L &&
                     requestedFormat in setOf("shorts", "auto")
-                val thumbnailSec = plan.optDouble("thumbnail_sec", (startSec + endSec) / 2.0)
+                val requestedCuts = plan.optJSONArray("segments")
+                val rawCuts = mutableListOf<EditSegment>()
+                if (requestedCuts != null) {
+                    for (i in 0 until minOf(requestedCuts.length(), 16)) {
+                        val cut = requestedCuts.optJSONObject(i) ?: continue
+                        val cutStart = cut.optDouble("start_sec", Double.NaN)
+                        val cutEnd = cut.optDouble("end_sec", Double.NaN)
+                        if (!cutStart.isFinite() || !cutEnd.isFinite()) continue
+                        val safeStart = cutStart.toLong().coerceIn(startSec, (endSec - 1L).coerceAtLeast(startSec))
+                        val safeEnd = cutEnd.toLong().coerceIn(safeStart + 1L, endSec)
+                        if (safeEnd - safeStart >= 2L) rawCuts.add(EditSegment(safeStart * 1000L, safeEnd * 1000L))
+                    }
+                }
+                val mergedCuts = mutableListOf<EditSegment>()
+                rawCuts.sortedBy { it.startMs }.forEach { cut ->
+                    val previous = mergedCuts.lastOrNull()
+                    if (previous != null && cut.startMs <= previous.endMs) {
+                        mergedCuts[mergedCuts.lastIndex] = EditSegment(previous.startMs, maxOf(previous.endMs, cut.endMs))
+                    } else mergedCuts.add(cut)
+                }
+                val finalCuts = mergedCuts.take(10).ifEmpty {
+                    listOf(EditSegment(startSec * 1000L, endSec * 1000L))
+                }
+                val requestedThumbnailSec = plan.optDouble("thumbnail_sec", (startSec + endSec) / 2.0)
                     .toLong().coerceIn(startSec, (endSec - 1L).coerceAtLeast(startSec))
+                val thumbnailSec = if (finalCuts.any {
+                        requestedThumbnailSec * 1000L >= it.startMs && requestedThumbnailSec * 1000L < it.endMs
+                    }) requestedThumbnailSec else {
+                    val longest = finalCuts.maxByOrNull { it.endMs - it.startMs }!!
+                    (longest.startMs + longest.endMs) / 2_000L
+                }
                 val title = plan.optString("title").trim()
                     .ifBlank { "Anil Roy 0.2 | Video" }.take(100)
                 val description = plan.optString("description").trim()
@@ -573,8 +607,9 @@ class MainActivity : ComponentActivity() {
 
                 runOnUiThread {
                     isShortsOutput = shorts
-                    trimStartInput.setText(startSec.toString())
-                    trimEndInput.setText(endSec.toString())
+                    aiEditSegments = finalCuts
+                    trimStartInput.setText((finalCuts.first().startMs / 1000L).toString())
+                    trimEndInput.setText((finalCuts.last().endMs / 1000L).toString())
                     titleInput.setText(title)
                     descriptionInput.setText(description)
                     tagsInput.setText(tagText)
@@ -596,11 +631,16 @@ class MainActivity : ComponentActivity() {
                         append("Format: ").append(if (shorts) "YouTube Shorts" else "Long-form video")
                         append("  •  ").append(facts.width).append("×").append(facts.height)
                         append("\nSource duration: ").append(durationSeconds).append(" sec")
-                        append("\nAI-selected edit: ").append(startSec).append("–").append(endSec).append(" sec")
+                        append("\nAI-selected montage: ").append(finalCuts.size).append(" segments • ")
+                        append(finalCuts.sumOf { (it.endMs - it.startMs) / 1000L }).append(" sec kept")
+                        finalCuts.forEachIndexed { index, cut ->
+                            append("\n  ").append(index + 1).append(". ")
+                            append(cut.startMs / 1000L).append("–").append(cut.endMs / 1000L).append(" sec")
+                        }
                         append("\nAI thumbnail frame: ").append(thumbnailSec).append(" sec")
                         append("\nExport profile: source resolution preserved; no artificial 4K upscaling")
                         append("\nScene summary: ").append(plan.optString("summary", "Full video and audio analyzed."))
-                        append("\nAI analyzed the full uploaded video and available audio; multi-track montage is still a future upgrade.")
+                        append("\nAI selected multiple source ranges and assembled them into an automatic montage. Review before publishing.")
                     }
                     status("AI edit plan তৈরি। এখন MP4 export হচ্ছে...")
                     autoEditButton.isEnabled = true
@@ -998,14 +1038,16 @@ class MainActivity : ComponentActivity() {
             Duration seconds: ${facts.durationMs / 1000L}
             Resolution: ${facts.width}x${facts.height}
             Use actual speech and audio where available. Do not invent dialogue, events, game outcomes, people, sponsors, or claims.
-            Choose a continuous segment that best represents the actual video and spoken context. If uncertain, use the full duration.
+            Choose an overall selected range that represents the actual video and spoken context. If uncertain, use the full duration.
+            Then select 2-8 useful source ranges within that overall range for a professional highlight montage. Preserve sentence and dialogue continuity; do not cut a sentence mid-word. Use chronological order, avoid repeated moments and dead air, and return one continuous segment if a multi-cut montage would harm context or the video is already tightly edited.
             Classify as "shorts" only when the source is already vertical or square and the selected segment is at most 180 seconds; otherwise classify as "long".
             Choose thumbnail_sec inside the selected segment at a visually clear, expressive, representative moment (avoid black frames, transitions and blurry frames).
             Recommend subtle edits only when they improve the actual footage. Preserve source quality and do not claim upscaling creates real detail.
             Return only valid JSON with these fields:
             summary (one concise factual sentence about visible content),
             start_sec (integer), end_sec (integer), output_format ("shorts" or "long"),
-            thumbnail_sec (integer within selected segment),
+            segments (array of objects with start_sec and end_sec, 2-8 best source ranges in chronological order),
+            thumbnail_sec (integer inside one selected segment),
             title (max 95 characters, accurate and compelling),
             description (useful natural description, no keyword stuffing, include 3 relevant hashtags),
             tags (array of 8-15 accurate search tags),
@@ -1226,6 +1268,8 @@ class MainActivity : ComponentActivity() {
             status("AI trim range সঠিক নয়; আবার AI analysis চালান।")
             return
         }
+        val validAiSegments = aiEditSegments.filter { it.startMs >= 0L && it.endMs > it.startMs }
+        val exportSegments = validAiSegments.ifEmpty { listOf(EditSegment(startMs, endSec * 1000L)) }
 
         val output = File(
             cacheDir,
@@ -1233,95 +1277,33 @@ class MainActivity : ComponentActivity() {
         )
         output.delete()
         status(
-            if (safeMode) "Compatibility export চলছে — decoder fallback, 30 FPS এবং basic trim..."
-            else "AI edited MP4 export হচ্ছে — hardware/software decoder fallback enabled..."
+            if (safeMode) "Compatibility export চলছে — ${exportSegments.size} montage cuts, decoder fallback এবং 30 FPS..."
+            else "AI montage export হচ্ছে — ${exportSegments.size} selected cuts, high-quality H.264..."
         )
 
         try {
-            val mediaItem = MediaItem.Builder()
-                .setUri(uri)
-                .setClippingConfiguration(
-                    MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(startMs)
-                        .setEndPositionMs(endSec * 1000L)
-                        .build()
-                ).build()
-
-            val videoEffects = mutableListOf<androidx.media3.common.Effect>()
-            val audioProcessors = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
-
-            if (!safeMode) {
-                val rotation = when (rotateSpinner.selectedItemPosition) {
-                    1 -> 90f
-                    2 -> 180f
-                    3 -> 270f
-                    else -> 0f
-                }
-                if (rotation != 0f) {
-                    videoEffects.add(
-                        ScaleAndRotateTransformation.Builder()
-                            .setRotationDegrees(rotation)
+            val editedItems = exportSegments.map { segment ->
+                val mediaItem = MediaItem.Builder()
+                    .setUri(uri)
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(segment.startMs)
+                            .setEndPositionMs(segment.endMs)
                             .build()
-                    )
-                }
-
-                when (cropSpinner.selectedItemPosition) {
-                    1 -> videoEffects.add(Crop(-1f, 1f, -0.5625f, 0.5625f))
-                    2 -> videoEffects.add(Crop(-0.3164f, 0.3164f, -1f, 1f))
-                    3 -> videoEffects.add(Crop(-0.75f, 0.75f, -0.75f, 0.75f))
-                }
-
-                val brightness = brightnessSpinner.selectedItem.toString().toFloatOrNull() ?: 0f
-                if (brightness != 0f) videoEffects.add(Brightness(brightness))
-
-                val contrast = contrastSpinner.selectedItem.toString().toFloatOrNull() ?: 0f
-                if (contrast != 0f) videoEffects.add(Contrast(contrast))
-
-                val watermark = watermarkInput.text.toString().trim()
-                if (watermark.isNotBlank()) {
-                    val watermarkBitmap = createWatermarkBitmap(watermark)
-                    videoEffects.add(
-                        OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(watermarkBitmap)))
-                    )
-                }
-
-                val caption = captionInput.text.toString().trim()
-                if (caption.isNotBlank()) {
-                    val captionBitmap = createCaptionBitmap(caption, captionPositionSpinner.selectedItemPosition)
-                    videoEffects.add(
-                        OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(captionBitmap)))
-                    )
-                }
-
-                val speed = speedSpinner.selectedItem.toString()
-                    .removeSuffix("x").toFloatOrNull() ?: 1f
-                if (speed != 1f) {
-                    val provider = object : SpeedProvider {
-                        override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
-                        override fun getSpeed(timeUs: Long): Float = speed
+                    ).build()
+                val builder = EditedMediaItem.Builder(mediaItem)
+                    .setEffects(buildEditEffects(safeMode))
+                if (safeMode) {
+                    builder.setFrameRate(30)
+                } else {
+                    when (frameRateSpinner.selectedItemPosition) {
+                        1 -> builder.setFrameRate(30)
+                        2 -> builder.setFrameRate(60)
                     }
-                    @Suppress("DEPRECATION")
-                    val linkedSpeedEffects = Effects.createExperimentalSpeedChangingEffect(provider)
-                    audioProcessors.add(linkedSpeedEffects.first)
-                    videoEffects.add(linkedSpeedEffects.second)
                 }
+                if (muteSpinner.selectedItemPosition == 1) builder.setRemoveAudio(true)
+                builder.build()
             }
-
-            val editedItemBuilder = EditedMediaItem.Builder(mediaItem)
-                .setEffects(Effects(audioProcessors, videoEffects))
-
-            if (safeMode) {
-                editedItemBuilder.setFrameRate(30)
-            } else {
-                when (frameRateSpinner.selectedItemPosition) {
-                    1 -> editedItemBuilder.setFrameRate(30)
-                    2 -> editedItemBuilder.setFrameRate(60)
-                }
-            }
-            if (muteSpinner.selectedItemPosition == 1) {
-                editedItemBuilder.setRemoveAudio(true)
-            }
-            val editedItem = editedItemBuilder.build()
 
             val decoderFactory = DefaultDecoderFactory.Builder(this)
                 .setEnableDecoderFallback(true)
@@ -1351,13 +1333,13 @@ class MainActivity : ComponentActivity() {
                             exportedVideoUri = saveExportToGallery(output)
                             status(
                                 if (safeMode) {
-                                    "Compatibility export সফল। MP4 Movies/Anil AI Manager-এ save হয়েছে; YouTube Private upload প্রস্তুত।"
+                                    "Compatibility montage export সফল। ${exportSegments.size}টি cut জোড়া হয়েছে; MP4 Gallery-তে save হয়েছে।"
                                 } else {
-                                    "AI edit export সফল। MP4 Gallery-তে save হয়েছে; YouTube upload প্রস্তুত।"
+                                    "AI montage export সফল। ${exportSegments.size}টি selected cut জোড়া হয়েছে; MP4 Gallery-তে save হয়েছে।"
                                 }
                             )
                         } catch (_: Exception) {
-                            status("MP4 export সফল; Gallery copy হয়নি। Edited file app storage-এ আছে এবং upload করা যাবে।")
+                            status("MP4 export সফল; Gallery copy হয়নি। Edited file app storage-এ আছে।")
                         }
                         if (safeMode) {
                             workflowSummary.text = workflowSummary.text.toString() +
@@ -1385,7 +1367,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }).build()
 
-            transformer.start(editedItem, output.absolutePath)
+            val composition = Composition.Builder(
+                EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
+            ).build()
+            transformer.start(composition, output.absolutePath)
         } catch (e: Exception) {
             output.delete()
             if (allowCompatibilityRetry && !safeMode) {
@@ -1398,6 +1383,53 @@ class MainActivity : ComponentActivity() {
                 status("MP4 export শুরু হয়নি: ${e.message ?: "unsupported effect বা codec configuration"}")
             }
         }
+    }
+
+    private fun buildEditEffects(safeMode: Boolean): Effects {
+        val videoEffects = mutableListOf<androidx.media3.common.Effect>()
+        val audioProcessors = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
+        if (!safeMode) {
+            val rotation = when (rotateSpinner.selectedItemPosition) {
+                1 -> 90f
+                2 -> 180f
+                3 -> 270f
+                else -> 0f
+            }
+            if (rotation != 0f) {
+                videoEffects.add(ScaleAndRotateTransformation.Builder().setRotationDegrees(rotation).build())
+            }
+            when (cropSpinner.selectedItemPosition) {
+                1 -> videoEffects.add(Crop(-1f, 1f, -0.5625f, 0.5625f))
+                2 -> videoEffects.add(Crop(-0.3164f, 0.3164f, -1f, 1f))
+                3 -> videoEffects.add(Crop(-0.75f, 0.75f, -0.75f, 0.75f))
+            }
+            val brightness = brightnessSpinner.selectedItem.toString().toFloatOrNull() ?: 0f
+            if (brightness != 0f) videoEffects.add(Brightness(brightness))
+            val contrast = contrastSpinner.selectedItem.toString().toFloatOrNull() ?: 0f
+            if (contrast != 0f) videoEffects.add(Contrast(contrast))
+            val watermark = watermarkInput.text.toString().trim()
+            if (watermark.isNotBlank()) {
+                videoEffects.add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(createWatermarkBitmap(watermark)))))
+            }
+            val caption = captionInput.text.toString().trim()
+            if (caption.isNotBlank()) {
+                videoEffects.add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(
+                    createCaptionBitmap(caption, captionPositionSpinner.selectedItemPosition)
+                ))))
+            }
+            val speed = speedSpinner.selectedItem.toString().removeSuffix("x").toFloatOrNull() ?: 1f
+            if (speed != 1f) {
+                val provider = object : SpeedProvider {
+                    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+                    override fun getSpeed(timeUs: Long): Float = speed
+                }
+                @Suppress("DEPRECATION")
+                val linkedSpeedEffects = Effects.createExperimentalSpeedChangingEffect(provider)
+                audioProcessors.add(linkedSpeedEffects.first)
+                videoEffects.add(linkedSpeedEffects.second)
+            }
+        }
+        return Effects(audioProcessors, videoEffects)
     }
 
     private fun shouldRetryCompatibilityExport(error: ExportException): Boolean {
