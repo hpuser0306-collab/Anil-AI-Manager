@@ -30,6 +30,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
+import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.Crop
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.StaticOverlaySettings
@@ -85,6 +86,9 @@ class TimelineEditorActivity : ComponentActivity() {
     private lateinit var captionColorSpinner: Spinner
     private lateinit var transitionSpinner: Spinner
     private lateinit var originalAudioVolumeSpinner: Spinner
+    private lateinit var colorPresetSpinner: Spinner
+    private lateinit var outroTitleInput: EditText
+    private lateinit var outroSubtitleInput: EditText
     private lateinit var captionInput: EditText
     private lateinit var watermarkInput: EditText
     private var player: ExoPlayer? = null
@@ -220,6 +224,9 @@ class TimelineEditorActivity : ComponentActivity() {
         root.addView(speedSpinner)
         root.addView(brightnessSpinner)
         root.addView(contrastSpinner)
+        root.addView(label("COLOR GRADING PRESET", 11f, Color.rgb(105, 183, 255), true))
+        colorPresetSpinner = spinner(listOf("Natural", "Vibrant", "Cinematic", "Black & White", "Soft Color"))
+        root.addView(colorPresetSpinner)
 
         root.addView(label("MOTION GRAPHICS  /  ANIMATED INTRO", 12f, Color.rgb(105, 183, 255), true))
         introTitleInput = edit("Intro title (e.g. ANIL GAMING)")
@@ -229,6 +236,11 @@ class TimelineEditorActivity : ComponentActivity() {
         root.addView(introSubtitleInput)
         root.addView(introColorSpinner)
         root.addView(label("Animated intro: fade + zoom • first 2.5 seconds", 11f, Color.LTGRAY))
+        outroTitleInput = edit("Outro title (e.g. THANKS FOR WATCHING)")
+        outroSubtitleInput = edit("Outro subtitle (optional)")
+        root.addView(label("MOTION GRAPHICS  /  END CARD", 11f, Color.rgb(105, 183, 255), true))
+        root.addView(outroTitleInput)
+        root.addView(outroSubtitleInput)
 
         root.addView(label("CAPTIONS  /  TEXT GRAPHICS", 12f, Color.rgb(105, 183, 255), true))
         captionInput = edit("Caption text (optional)")
@@ -466,6 +478,12 @@ class TimelineEditorActivity : ComponentActivity() {
         if (brightness != 0) video.add(Brightness(brightness * 0.1f))
         val contrast = contrastSpinner.selectedItemPosition - 2
         if (contrast != 0) video.add(Contrast(contrast * 0.1f))
+        when (colorPresetSpinner.selectedItemPosition) {
+            1 -> video.add(HslAdjustment.Builder().adjustSaturation(24f).build())
+            2 -> video.add(HslAdjustment.Builder().adjustSaturation(-14f).adjustLightness(-3f).build())
+            3 -> video.add(HslAdjustment.Builder().adjustSaturation(-100f).build())
+            4 -> video.add(HslAdjustment.Builder().adjustSaturation(8f).adjustLightness(2f).build())
+        }
         val overlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
         val caption = captionInput.text.toString().trim()
         if (caption.isNotBlank()) {
@@ -516,6 +534,34 @@ class TimelineEditorActivity : ComponentActivity() {
                         )
                     },
                     scaleAt = { timeUs -> 0.82f + 0.18f * (timeUs / 300_000f).coerceIn(0f, 1f) },
+                    anchorX = 0f,
+                    anchorY = -0.30f
+                ))
+            }
+        }
+        if (clipIndex == clips.lastIndex) {
+            val outroTitle = outroTitleInput.text.toString().trim()
+            if (outroTitle.isNotBlank()) {
+                val outroSubtitle = outroSubtitleInput.text.toString().trim()
+                val accent = when (introColorSpinner.selectedItemPosition) {
+                    1 -> Color.rgb(255, 190, 50)
+                    2 -> Color.rgb(177, 108, 255)
+                    3 -> Color.WHITE
+                    else -> Color.rgb(40, 180, 255)
+                }
+                val outroBitmap = introGraphic(outroTitle, outroSubtitle, accent)
+                val showUs = minOf(3_000_000L, clipDurationUs)
+                val startUs = clipDurationUs - showUs
+                overlays.add(AnimatedBitmapOverlay(
+                    outroBitmap,
+                    alphaAt = { timeUs ->
+                        if (timeUs < startUs || timeUs > clipDurationUs) 0f
+                        else minOf(
+                            ((timeUs - startUs) / 350_000f).coerceIn(0f, 1f),
+                            ((clipDurationUs - timeUs) / 350_000f).coerceIn(0f, 1f)
+                        )
+                    },
+                    scaleAt = { timeUs -> 0.84f + 0.16f * ((timeUs - startUs) / 350_000f).coerceIn(0f, 1f) },
                     anchorX = 0f,
                     anchorY = -0.30f
                 ))
