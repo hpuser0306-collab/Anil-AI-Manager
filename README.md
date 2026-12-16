@@ -97,3 +97,14 @@ This is an incremental editor milestone, not a claim that advanced multi-track c
 - These are clip-level finishing tools; this release does not claim cross-dissolve transitions, motion tracking, beat-sync, or a full desktop NLE feature set.
 - Incremented Android versionCode to 18 and versionName to 0.11.0.
 
+
+
+## v0.12.0 — AI highlight montage and timed subtitles
+
+- Gemini now selects multiple useful source ranges in chronological order, and the app assembles them into one MP4 highlight montage.
+- The edit report lists the selected ranges and total retained duration; invalid or missing cut suggestions fall back to one continuous range.
+- Gemini may generate timestamped subtitles from audible speech. Captions are mapped to each selected montage cut; unclear or absent speech is not fabricated.
+- Export reports source-resolution intent with device codec fallback disclosed; no artificial 4K upscaling is claimed.
+- Includes the earlier v0.10.0 looping background-music track and v0.11.0 animated intro/end card, fade, caption styling, audio mix and HSL color presets.
+- Incremented Android versionCode to 19 and versionName to 0.12.0.
+
