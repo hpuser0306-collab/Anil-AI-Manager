@@ -86,3 +86,14 @@ This is an incremental editor milestone, not a claim that advanced multi-track c
 - Export remains MP4 through Media3 Transformer. Device codec/source limits still apply.
 - Incremented Android versionCode to 17 and versionName to 0.10.0.
 
+
+
+## v0.11.0 — Motion graphics and edit finishing controls
+
+- Added a configurable animated title intro graphic with fade and zoom timing, title/subtitle, and accent color choices.
+- Added caption position, size, and color controls; watermark is rendered separately in the upper-right corner.
+- Added optional opening fade-from-black and ending fade-to-black at selectable durations.
+- Added original-video-audio gain control while retaining the separate looping background-music track and its independent level.
+- These are clip-level finishing tools; this release does not claim cross-dissolve transitions, motion tracking, beat-sync, or a full desktop NLE feature set.
+- Incremented Android versionCode to 18 and versionName to 0.11.0.
+
