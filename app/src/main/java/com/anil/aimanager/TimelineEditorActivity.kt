@@ -466,7 +466,7 @@ class TimelineEditorActivity : ComponentActivity() {
         if (brightness != 0) video.add(Brightness(brightness * 0.1f))
         val contrast = contrastSpinner.selectedItemPosition - 2
         if (contrast != 0) video.add(Contrast(contrast * 0.1f))
-        val overlays = mutableListOf<BitmapOverlay>()
+        val overlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
         val caption = captionInput.text.toString().trim()
         if (caption.isNotBlank()) {
             val captionY = when (captionPositionSpinner.selectedItemPosition) {
