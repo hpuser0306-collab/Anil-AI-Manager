@@ -671,7 +671,7 @@ class MainActivity : ComponentActivity() {
                         }
                         append("\nAuto subtitles: ").append(finalCaptions.size).append(" timed captions")
                         append("\nAI thumbnail frame: ").append(thumbnailSec).append(" sec")
-                        append("\nExport profile: source resolution preserved; no artificial 4K upscaling")
+                        append("\nExport target: source resolution where supported; device codec fallback may lower output size; no artificial 4K upscaling")
                         append("\nScene summary: ").append(plan.optString("summary", "Full video and audio analyzed."))
                         append("\nAI selected multiple source ranges and assembled them into an automatic montage. Review before publishing.")
                     }
