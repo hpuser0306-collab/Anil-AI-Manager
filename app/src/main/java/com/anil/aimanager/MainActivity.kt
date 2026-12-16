@@ -136,6 +136,8 @@ class MainActivity : ComponentActivity() {
     ) { uri ->
         if (uri != null) {
             selectedVideo = uri
+            aiEditSegments = emptyList()
+            aiCaptionCues = emptyList()
             trimmedVideo = null
             exportedVideoUri = null
             isShortsOutput = false
@@ -540,6 +542,8 @@ class MainActivity : ComponentActivity() {
             status("ভিডিওর দৃশ্য বুঝে AI edit করার জন্য Gemini API key প্রয়োজন।")
             return
         }
+        aiEditSegments = emptyList()
+        aiCaptionCues = emptyList()
         autoEditButton.isEnabled = false
         uploadButton.visibility = View.GONE
         metadataPanel.visibility = View.GONE
@@ -1448,18 +1452,6 @@ class MainActivity : ComponentActivity() {
                     createCaptionBitmap(caption, captionPositionSpinner.selectedItemPosition)
                 ))))
             }
-            val localCaptions = aiCaptionCues.mapNotNull { cue ->
-                val overlapStart = maxOf(cue.startMs, segment.startMs)
-                val overlapEnd = minOf(cue.endMs, segment.endMs)
-                if (overlapEnd - overlapStart < 250L) null else AiCaptionCue(
-                    overlapStart - segment.startMs,
-                    overlapEnd - segment.startMs,
-                    cue.text
-                )
-            }
-            if (localCaptions.isNotEmpty()) {
-                videoEffects.add(OverlayEffect(listOf(TimedCaptionTextOverlay(localCaptions))))
-            }
             val speed = speedSpinner.selectedItem.toString().removeSuffix("x").toFloatOrNull() ?: 1f
             if (speed != 1f) {
                 val provider = object : SpeedProvider {
@@ -1472,6 +1464,18 @@ class MainActivity : ComponentActivity() {
                 videoEffects.add(linkedSpeedEffects.second)
             }
         }
+        val localCaptions = aiCaptionCues.mapNotNull { cue ->
+            val overlapStart = maxOf(cue.startMs, segment.startMs)
+            val overlapEnd = minOf(cue.endMs, segment.endMs)
+            if (overlapEnd - overlapStart < 250L) null else AiCaptionCue(
+                overlapStart - segment.startMs,
+                overlapEnd - segment.startMs,
+                cue.text
+            )
+        }
+        if (localCaptions.isNotEmpty()) {
+            videoEffects.add(OverlayEffect(listOf(TimedCaptionTextOverlay(localCaptions))))
+        }
         return Effects(audioProcessors, videoEffects)
     }
 
@@ -1479,12 +1483,6 @@ class MainActivity : ComponentActivity() {
         private val cues: List<AiCaptionCue>
     ) : TextOverlay() {
         private val emptyCaption = SpannableString(" ")
-        private val overlaySettings = StaticOverlaySettings.Builder()
-            .setScale(0.88f, 0.88f)
-            .setBackgroundFrameAnchor(0f, -0.70f)
-            .setOverlayFrameAnchor(0f, 0f)
-            .build()
-
         override fun getText(presentationTimeUs: Long): SpannableString {
             val timeMs = presentationTimeUs / 1000L
             val cue = cues.firstOrNull { timeMs >= it.startMs && timeMs < it.endMs }
