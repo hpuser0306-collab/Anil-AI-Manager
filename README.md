@@ -76,3 +76,13 @@ See [OAUTH_SETUP.md](OAUTH_SETUP.md) for API keys, Google Cloud and YouTube OAut
 - Generated descriptions surface extracted hashtags separately from YouTube search tags.
 
 This is an incremental editor milestone, not a claim that advanced multi-track compositing, motion tracking, beat-sync, or true AI scene-by-scene montage editing is already complete.
+
+
+## v0.10.0 — Background music track
+
+- Added a dedicated background-music audio track to the Pro Timeline Editor.
+- Users can select an audio file, remove it, and set its mix level from 10% to 100%.
+- Original clip audio remains enabled; background music is mixed as a separate audio-only sequence and loops to the end of the edited video.
+- Export remains MP4 through Media3 Transformer. Device codec/source limits still apply.
+- Incremented Android versionCode to 17 and versionName to 0.10.0.
+
