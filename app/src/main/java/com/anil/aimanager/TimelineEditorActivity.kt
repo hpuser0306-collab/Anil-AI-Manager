@@ -24,6 +24,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.SpeedProvider
+import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Brightness
@@ -33,6 +34,7 @@ import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
@@ -61,6 +63,8 @@ class TimelineEditorActivity : ComponentActivity() {
     )
 
     private val clips = mutableListOf<Clip>()
+    private var musicTrack: Uri? = null
+    private var musicTrackName: String = ""
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var clipList: LinearLayout
     private lateinit var statusView: TextView
@@ -70,10 +74,27 @@ class TimelineEditorActivity : ComponentActivity() {
     private lateinit var speedSpinner: Spinner
     private lateinit var brightnessSpinner: Spinner
     private lateinit var contrastSpinner: Spinner
+    private lateinit var musicVolumeSpinner: Spinner
+    private lateinit var musicStatusView: TextView
     private lateinit var captionInput: EditText
     private lateinit var watermarkInput: EditText
     private var player: ExoPlayer? = null
     private var exporting = false
+
+    private val audioPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        try {
+            contentResolver.takePersistableUriPermission(
+                uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: Exception) { }
+        musicTrack = uri
+        musicTrackName = displayName(uri)
+        if (::musicStatusView.isInitialized) musicStatusView.text = "BGM TRACK: $musicTrackName"
+        setStatus("Background music track যোগ হয়েছে। Export করলে main video audio-এর সঙ্গে mix হবে।")
+    }
 
     private val videoPicker = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
@@ -162,6 +183,22 @@ class TimelineEditorActivity : ComponentActivity() {
             setPadding(10, 8, 10, 8)
         }
         root.addView(clipList)
+
+        root.addView(label("AUDIO TRACK  /  BACKGROUND MUSIC", 12f, Color.rgb(105, 183, 255), true))
+        musicStatusView = label("BGM TRACK: None selected", 12f, Color.rgb(155, 199, 237))
+        root.addView(musicStatusView)
+        root.addView(actionButton("♫  ADD BACKGROUND MUSIC  •  AUDIO FILE", Color.rgb(77, 91, 160)) {
+            audioPicker.launch(arrayOf("audio/*"))
+        })
+        root.addView(actionButton("REMOVE BACKGROUND MUSIC", Color.rgb(105, 60, 70)) {
+            musicTrack = null
+            musicTrackName = ""
+            musicStatusView.text = "BGM TRACK: None selected"
+            setStatus("Background music track remove হয়েছে।")
+        })
+        root.addView(label("Music volume (original video audio stays enabled)", 11f, Color.LTGRAY))
+        musicVolumeSpinner = spinner(listOf("10%", "20%", "30%", "40%", "50%", "65%", "80%", "100%"), 1)
+        root.addView(musicVolumeSpinner)
 
         root.addView(label("PROJECT-WIDE EDITS", 12f, Color.rgb(105, 183, 255), true))
         ratioSpinner = spinner(listOf("Original ratio", "YouTube 16:9", "Shorts 9:16", "Square 1:1"))
@@ -316,8 +353,27 @@ class TimelineEditorActivity : ComponentActivity() {
         }
         exporting = true
         setStatus("Timeline render হচ্ছে — ${editedItems.size}টি clip এক MP4-তে জোড়া হচ্ছে...")
-        val sequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
-        val composition = Composition.Builder(sequence).build()
+        val mainSequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
+        val sequences = mutableListOf(mainSequence)
+        val selectedMusic = musicTrack
+        if (selectedMusic != null) {
+            val musicGain = listOf(0.10f, 0.20f, 0.30f, 0.40f, 0.50f, 0.65f, 0.80f, 1.0f)
+                .getOrElse(musicVolumeSpinner.selectedItemPosition) { 0.20f }
+            val gainProcessor = GainProcessor(object : GainProcessor.GainProvider {
+                override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float = musicGain
+                override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long = C.TIME_UNSET
+            })
+            val musicItem = EditedMediaItem.Builder(MediaItem.fromUri(selectedMusic))
+                .setRemoveVideo(true)
+                .setEffects(Effects(listOf(gainProcessor), emptyList()))
+                .build()
+            val musicSequence = EditedMediaItemSequence.withAudioFrom(listOf(musicItem))
+                .buildUpon()
+                .setIsLooping(true)
+                .build()
+            sequences.add(musicSequence)
+        }
+        val composition = Composition.Builder(sequences).build()
         val output = File(cacheDir, "anil_timeline_${System.currentTimeMillis()}.mp4")
         val transformer = Transformer.Builder(this)
             .setVideoMimeType(MimeTypes.VIDEO_H264)
