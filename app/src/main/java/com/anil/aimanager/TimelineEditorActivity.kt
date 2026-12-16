@@ -22,6 +22,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.app.AlertDialog
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.OverlaySettings
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.audio.GainProcessor
@@ -31,6 +32,7 @@ import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.Crop
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -75,6 +77,14 @@ class TimelineEditorActivity : ComponentActivity() {
     private lateinit var contrastSpinner: Spinner
     private lateinit var musicVolumeSpinner: Spinner
     private lateinit var musicStatusView: TextView
+    private lateinit var introTitleInput: EditText
+    private lateinit var introSubtitleInput: EditText
+    private lateinit var introColorSpinner: Spinner
+    private lateinit var captionPositionSpinner: Spinner
+    private lateinit var captionSizeSpinner: Spinner
+    private lateinit var captionColorSpinner: Spinner
+    private lateinit var transitionSpinner: Spinner
+    private lateinit var originalAudioVolumeSpinner: Spinner
     private lateinit var captionInput: EditText
     private lateinit var watermarkInput: EditText
     private var player: ExoPlayer? = null
@@ -210,10 +220,32 @@ class TimelineEditorActivity : ComponentActivity() {
         root.addView(speedSpinner)
         root.addView(brightnessSpinner)
         root.addView(contrastSpinner)
-        captionInput = edit("Optional caption overlay")
+
+        root.addView(label("MOTION GRAPHICS  /  ANIMATED INTRO", 12f, Color.rgb(105, 183, 255), true))
+        introTitleInput = edit("Intro title (e.g. ANIL GAMING)")
+        introSubtitleInput = edit("Intro subtitle (optional)")
+        introColorSpinner = spinner(listOf("Electric Blue", "Gold", "Purple", "White"))
+        root.addView(introTitleInput)
+        root.addView(introSubtitleInput)
+        root.addView(introColorSpinner)
+        root.addView(label("Animated intro: fade + zoom • first 2.5 seconds", 11f, Color.LTGRAY))
+
+        root.addView(label("CAPTIONS  /  TEXT GRAPHICS", 12f, Color.rgb(105, 183, 255), true))
+        captionInput = edit("Caption text (optional)")
+        captionPositionSpinner = spinner(listOf("Bottom", "Center", "Top"))
+        captionSizeSpinner = spinner(listOf("Small", "Medium", "Large"), 1)
+        captionColorSpinner = spinner(listOf("White", "Yellow", "Cyan"))
         watermarkInput = edit("Watermark (optional)").apply { setText("Anil Roy 0.2") }
         root.addView(captionInput)
+        root.addView(captionPositionSpinner)
+        root.addView(captionSizeSpinner)
+        root.addView(captionColorSpinner)
         root.addView(watermarkInput)
+        root.addView(label("TRANSITIONS  /  AUDIO MIX", 12f, Color.rgb(105, 183, 255), true))
+        transitionSpinner = spinner(listOf("No fade", "Fade in + fade out 0.5s", "Fade in + fade out 1.0s", "Fade in + fade out 1.5s"))
+        originalAudioVolumeSpinner = spinner(listOf("Original audio 0%", "Original audio 25%", "Original audio 50%", "Original audio 75%", "Original audio 100%"), 4)
+        root.addView(transitionSpinner)
+        root.addView(originalAudioVolumeSpinner)
 
         root.addView(actionButton("EXPORT TIMELINE  •  MP4", Color.rgb(0, 155, 119)) {
             exportTimeline()
@@ -332,7 +364,7 @@ class TimelineEditorActivity : ComponentActivity() {
             return
         }
         val editedItems = try {
-            clips.map { clip ->
+            clips.mapIndexed { clipIndex, clip ->
                 val mediaItem = MediaItem.Builder()
                     .setUri(clip.uri)
                     .setClippingConfiguration(
@@ -343,7 +375,7 @@ class TimelineEditorActivity : ComponentActivity() {
                     )
                     .build()
                 EditedMediaItem.Builder(mediaItem)
-                    .setEffects(buildEffects())
+                    .setEffects(buildEffects(clipIndex, clip))
                     .build()
             }
         } catch (e: Exception) {
@@ -417,7 +449,7 @@ class TimelineEditorActivity : ComponentActivity() {
         }
     }
 
-    private fun buildEffects(): Effects {
+    private fun buildEffects(clipIndex: Int, clip: Clip): Effects {
         val video = mutableListOf<androidx.media3.common.Effect>()
         val audio = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
         when (rotationSpinner.selectedItemPosition) {
@@ -434,13 +466,94 @@ class TimelineEditorActivity : ComponentActivity() {
         if (brightness != 0) video.add(Brightness(brightness * 0.1f))
         val contrast = contrastSpinner.selectedItemPosition - 2
         if (contrast != 0) video.add(Contrast(contrast * 0.1f))
+        val overlays = mutableListOf<BitmapOverlay>()
         val caption = captionInput.text.toString().trim()
         if (caption.isNotBlank()) {
-            video.add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(textOverlay(caption)))))
+            val captionY = when (captionPositionSpinner.selectedItemPosition) {
+                1 -> 360f
+                2 -> 170f
+                else -> 625f
+            }
+            val captionSize = when (captionSizeSpinner.selectedItemPosition) {
+                0 -> 40f
+                2 -> 70f
+                else -> 54f
+            }
+            val captionColor = when (captionColorSpinner.selectedItemPosition) {
+                1 -> Color.YELLOW
+                2 -> Color.CYAN
+                else -> Color.WHITE
+            }
+            overlays.add(BitmapOverlay.createStaticBitmapOverlay(
+                textOverlay(caption, captionY, captionSize, captionColor)
+            ))
         }
         val watermark = watermarkInput.text.toString().trim()
         if (watermark.isNotBlank()) {
-            video.add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(textOverlay(watermark)))))
+            overlays.add(BitmapOverlay.createStaticBitmapOverlay(watermarkOverlay(watermark)))
+        }
+
+        val clipDurationUs = (clip.endMs - clip.startMs).coerceAtLeast(1L) * 1000L
+        if (clipIndex == 0) {
+            val title = introTitleInput.text.toString().trim()
+            if (title.isNotBlank()) {
+                val subtitle = introSubtitleInput.text.toString().trim()
+                val accent = when (introColorSpinner.selectedItemPosition) {
+                    1 -> Color.rgb(255, 190, 50)
+                    2 -> Color.rgb(177, 108, 255)
+                    3 -> Color.WHITE
+                    else -> Color.rgb(40, 180, 255)
+                }
+                val graphic = introGraphic(title, subtitle, accent)
+                val showUs = minOf(2_500_000L, clipDurationUs)
+                overlays.add(AnimatedBitmapOverlay(
+                    graphic,
+                    alphaAt = { timeUs ->
+                        if (timeUs < 0L || timeUs > showUs) 0f
+                        else minOf(
+                            (timeUs / 300_000f).coerceIn(0f, 1f),
+                            ((showUs - timeUs) / 450_000f).coerceIn(0f, 1f)
+                        )
+                    },
+                    scaleAt = { timeUs -> 0.82f + 0.18f * (timeUs / 300_000f).coerceIn(0f, 1f) },
+                    anchorX = 0f,
+                    anchorY = -0.30f
+                ))
+            }
+        }
+
+        val fadeUs = when (transitionSpinner.selectedItemPosition) {
+            1 -> 500_000L
+            2 -> 1_000_000L
+            3 -> 1_500_000L
+            else -> 0L
+        }.coerceAtMost(clipDurationUs / 2L)
+        if (fadeUs > 0L) {
+            val blackFrame = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
+            if (clipIndex == 0) {
+                overlays.add(AnimatedBitmapOverlay(
+                    blackFrame,
+                    alphaAt = { timeUs -> (1f - (timeUs / fadeUs.toFloat()).coerceIn(0f, 1f)) },
+                    scaleAt = { 1f }, anchorX = 0f, anchorY = 0f
+                ))
+            }
+            if (clipIndex == clips.lastIndex) {
+                overlays.add(AnimatedBitmapOverlay(
+                    blackFrame,
+                    alphaAt = { timeUs -> ((timeUs - (clipDurationUs - fadeUs)) / fadeUs.toFloat()).coerceIn(0f, 1f) },
+                    scaleAt = { 1f }, anchorX = 0f, anchorY = 0f
+                ))
+            }
+        }
+        if (overlays.isNotEmpty()) video.add(OverlayEffect(overlays))
+
+        val originalGain = listOf(0f, 0.25f, 0.5f, 0.75f, 1f)
+            .getOrElse(originalAudioVolumeSpinner.selectedItemPosition) { 1f }
+        if (originalGain != 1f) {
+            audio.add(GainProcessor(object : GainProcessor.GainProvider {
+                override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float = originalGain
+                override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long = if (originalGain == 1f) C.TIME_END_OF_SOURCE else C.TIME_UNSET
+            }))
         }
         val speed = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)[speedSpinner.selectedItemPosition]
         if (speed != 1f) {
@@ -455,20 +568,83 @@ class TimelineEditorActivity : ComponentActivity() {
         return Effects(audio, video)
     }
 
-    private fun textOverlay(text: String): Bitmap {
+    private fun textOverlay(text: String, baselineY: Float, textSize: Float, textColor: Int): Bitmap {
         val bitmap = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 48f
+            color = textColor
+            this.textSize = textSize
             textAlign = Paint.Align.CENTER
             typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
             setShadowLayer(5f, 2f, 2f, Color.BLACK)
         }
-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(150, 0, 0, 0) }
-        canvas.drawRoundRect(70f, 570f, 1210f, 690f, 22f, 22f, bg)
-        canvas.drawText(text.take(34), 640f, 650f, paint)
+        val width = (paint.measureText(text.take(48)) + 72f).coerceAtMost(1160f)
+        val top = baselineY - textSize - 28f
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(170, 0, 0, 0) }
+        canvas.drawRoundRect(640f - width / 2f, top, 640f + width / 2f, baselineY + 24f, 22f, 22f, bg)
+        canvas.drawText(text.take(48), 640f, baselineY, paint)
         return bitmap
+    }
+
+    private fun watermarkOverlay(text: String): Bitmap {
+        val bitmap = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 28f
+            textAlign = Paint.Align.RIGHT
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+            setShadowLayer(4f, 1f, 1f, Color.BLACK)
+        }
+        val shown = text.take(32)
+        val width = paint.measureText(shown) + 34f
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(105, 0, 0, 0) }
+        canvas.drawRoundRect(1235f - width, 28f, 1235f, 86f, 16f, 16f, bg)
+        canvas.drawText(shown, 1218f, 66f, paint)
+        return bitmap
+    }
+
+    private fun introGraphic(title: String, subtitle: String, accent: Int): Bitmap {
+        val bitmap = Bitmap.createBitmap(1120, 300, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(224, 5, 12, 28) }
+        val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent; style = Paint.Style.STROKE; strokeWidth = 7f }
+        canvas.drawRoundRect(12f, 12f, 1108f, 288f, 38f, 38f, bg)
+        canvas.drawRoundRect(12f, 12f, 1108f, 288f, 38f, 38f, edge)
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 82f; textAlign = Paint.Align.CENTER
+            typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
+            setShadowLayer(8f, 2f, 2f, accent)
+        }
+        canvas.drawText(title.take(26), 560f, if (subtitle.isBlank()) 178f else 150f, titlePaint)
+        if (subtitle.isNotBlank()) {
+            val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accent; textSize = 38f; textAlign = Paint.Align.CENTER
+                typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+            }
+            canvas.drawText(subtitle.take(48), 560f, 222f, subPaint)
+        }
+        return bitmap
+    }
+
+    private inner class AnimatedBitmapOverlay(
+        private val bitmap: Bitmap,
+        private val alphaAt: (Long) -> Float,
+        private val scaleAt: (Long) -> Float,
+        private val anchorX: Float,
+        private val anchorY: Float
+    ) : BitmapOverlay() {
+        override fun getBitmap(presentationTimeUs: Long): Bitmap = bitmap
+
+        override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+            val scale = scaleAt(presentationTimeUs).coerceIn(0.01f, 1f)
+            return StaticOverlaySettings.Builder()
+                .setAlphaScale(alphaAt(presentationTimeUs).coerceIn(0f, 1f))
+                .setScale(scale, scale)
+                .setBackgroundFrameAnchor(anchorX, anchorY)
+                .setOverlayFrameAnchor(0f, 0f)
+                .build()
+        }
     }
 
     private fun saveExport(source: File): String {
