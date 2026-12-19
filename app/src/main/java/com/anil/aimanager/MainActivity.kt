@@ -33,6 +33,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -82,6 +83,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.concurrent.Executors
 
 @OptIn(UnstableApi::class)
@@ -103,6 +106,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var previewPlayerView: PlayerView
     private lateinit var selectedText: TextView
     private lateinit var statusText: TextView
+    private lateinit var workflowProgress: ProgressBar
+    private lateinit var workflowProgressText: TextView
+    private lateinit var workflowStepsText: TextView
+    private lateinit var workflowLogText: TextView
     private lateinit var thumbnailPreview: ImageView
     private lateinit var topicInput: EditText
     private lateinit var geminiKeyInput: EditText
@@ -132,11 +139,78 @@ class MainActivity : ComponentActivity() {
     private lateinit var metadataPanel: LinearLayout
     private var isShortsOutput: Boolean = false
 
+    private val workflowLabels = listOf(
+        "ভিডিও import", "Media inspection", "AI scene analysis", "Speech/audio analysis",
+        "Highlight selection", "Editing decisions", "Timeline construction",
+        "Video effects + montage render", "Source audio handling", "Subtitle rendering",
+        "Output validation", "Gallery save"
+    )
+    private val workflowStates = MutableList(workflowLabels.size) { "WAITING" }
+    private val workflowLog = mutableListOf<String>()
+
+    private fun resetWorkflow() {
+        runOnUiThread {
+            workflowStates.indices.forEach { workflowStates[it] = "WAITING" }
+            workflowLog.clear()
+            appendWorkflowLog("AI edit workflow started")
+            refreshWorkflowPanel()
+        }
+    }
+
+    private fun setWorkflowStage(index: Int, state: String, detail: String) {
+        runOnUiThread {
+            if (index !in workflowStates.indices) return@runOnUiThread
+            workflowStates[index] = state
+            appendWorkflowLog(workflowLabels[index] + ": " + detail)
+            refreshWorkflowPanel()
+        }
+    }
+
+    private fun failRunningWorkflow(detail: String) {
+        runOnUiThread {
+            workflowStates.indices.filter { workflowStates[it] == "RUNNING" }
+                .forEach { workflowStates[it] = "FAILED" }
+            appendWorkflowLog("Failed: " + detail)
+            refreshWorkflowPanel()
+        }
+    }
+
+    private fun appendWorkflowLog(message: String) {
+        if (!::workflowLogText.isInitialized) return
+        val stamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        workflowLog.add("$stamp  $message")
+        while (workflowLog.size > 12) workflowLog.removeAt(0)
+        workflowLogText.text = workflowLog.joinToString("\n")
+    }
+
+    private fun refreshWorkflowPanel() {
+        if (!::workflowStepsText.isInitialized || !::workflowProgress.isInitialized) return
+        val activeStages = workflowStates.filter { it != "SKIPPED" }
+        val completed = workflowStates.count { it == "DONE" }
+        val percent = if (activeStages.isEmpty()) 0 else completed * 100 / activeStages.size
+        workflowProgress.progress = percent
+        workflowProgressText.text = "$percent%  •  $completed/" + activeStages.size + "টি ধাপ সম্পন্ন"
+        workflowStepsText.text = workflowStates.mapIndexed { index, state ->
+            val marker = when (state) {
+                "RUNNING" -> "◉ চলছে"
+                "DONE" -> "✓ সম্পন্ন"
+                "SKIPPED" -> "— প্রযোজ্য নয়"
+                "FAILED" -> "✕ ব্যর্থ"
+                else -> "○ অপেক্ষায়"
+            }
+            (index + 1).toString() + ". " + workflowLabels[index] + "  " + marker
+        }.joinToString("\n")
+        workflowLogText.text = workflowLog.joinToString("\n")
+    }
+
     private val videoPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             selectedVideo = uri
+            resetWorkflow()
+            setWorkflowStage(0, "DONE", "Source video selected and read permission granted")
+            setWorkflowStage(1, "RUNNING", "Reading media duration and dimensions")
             aiEditSegments = emptyList()
             aiCaptionCues = emptyList()
             aiClipEdits = emptyList()
@@ -349,10 +423,38 @@ class MainActivity : ComponentActivity() {
         youtubeCard.addView(uploadButton)
         // Publishing integrations are intentionally excluded from this creator/client editor build.
 
-        val statusCard = sectionCard("LIVE STATUS", "Current operation and useful error details")
-        statusText = label("Ready — save and test Gemini, then import a video.", 13f, Color.rgb(140, 231, 188), true)
+        val statusCard = sectionCard("LIVE AI WORKFLOW", "Actual processing state and recent activity")
+        statusText = label("Ready — Gemini key test করে video import করুন।", 13f, Color.rgb(140, 231, 188), true)
         statusCard.addView(statusText)
+        workflowProgressText = label("0%  •  0/12টি ধাপ সম্পন্ন", 12f, Color.rgb(140, 225, 194), true)
+        statusCard.addView(workflowProgressText)
+        workflowProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            isIndeterminate = false
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(0, 190, 148))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 12).apply {
+                topMargin = 4
+                bottomMargin = 10
+            }
+        }
+        statusCard.addView(workflowProgress)
+        statusCard.addView(label("WORKFLOW STAGES", 10f, Color.rgb(105, 183, 255), true))
+        workflowStepsText = label("", 10f, Color.rgb(196, 210, 230))
+        statusCard.addView(workflowStepsText)
+        statusCard.addView(label("LIVE ACTIVITY LOG", 10f, Color.rgb(105, 183, 255), true))
+        workflowLogText = label("No activity yet.", 10f, Color.rgb(150, 174, 201))
+        val activityScroll = ScrollView(this).apply {
+            isFillViewport = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.density * 108).toInt()
+            )
+            addView(workflowLogText)
+        }
+        statusCard.addView(activityScroll)
         page.addView(statusCard)
+        refreshWorkflowPanel()
         page.addView(label(
             "Your original video stays unchanged. AI exports a separate MP4 file that you can review and share yourself.",
             11f, Color.rgb(132, 146, 168)
@@ -501,7 +603,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun status(message: String) {
-        runOnUiThread { statusText.text = message }
+        runOnUiThread {
+            if (::statusText.isInitialized) statusText.text = message
+            if (::workflowLogText.isInitialized && workflowLog.lastOrNull()?.endsWith(message) != true) {
+                appendWorkflowLog(message)
+                refreshWorkflowPanel()
+            }
+        }
     }
 
     private fun displayName(uri: Uri): String {
@@ -549,15 +657,19 @@ class MainActivity : ComponentActivity() {
         autoEditButton.isEnabled = false
         uploadButton.visibility = View.GONE
         metadataPanel.visibility = View.GONE
+        setWorkflowStage(1, "RUNNING", "Reading video metadata")
         status("ভিডিওর duration, resolution ও format পরীক্ষা হচ্ছে...")
         val topic = topicInput.text.toString().trim()
         worker.execute {
             try {
                 val facts = inspectVideo(uri)
                 val durationSeconds = (facts.durationMs / 1000L).coerceAtLeast(1L)
+                setWorkflowStage(1, "DONE", facts.width.toString() + "×" + facts.height + ", " + durationSeconds + "s")
                 status("সম্পূর্ণ ভিডিও Gemini-তে upload হচ্ছে...")
                 val uploadedFile = uploadVideoToGemini(key, uri, displayName(uri))
                 val plan = try {
+                    setWorkflowStage(2, "RUNNING", "AI is analyzing scene content and important moments")
+                    setWorkflowStage(3, "RUNNING", "Speech and audio context are included in the same AI request")
                     status("Gemini পুরো ভিডিওর scene ও audio বিশ্লেষণ করছে...")
                     generateGeminiAutoEditPlan(
                         key, topic, displayName(uri), facts,
@@ -566,6 +678,8 @@ class MainActivity : ComponentActivity() {
                 } finally {
                     deleteGeminiVideoFile(key, uploadedFile.name)
                 }
+                setWorkflowStage(2, "DONE", "Gemini video understanding response received")
+                setWorkflowStage(3, "DONE", "Speech/audio context returned by AI analysis")
                 val startSec = plan.optDouble("start_sec", 0.0)
                     .toLong().coerceIn(0L, (durationSeconds - 1L).coerceAtLeast(0L))
                 var endSec = plan.optDouble("end_sec", durationSeconds.toDouble())
@@ -602,6 +716,7 @@ class MainActivity : ComponentActivity() {
                 val finalCuts = mergedCuts.take(10).ifEmpty {
                     listOf(EditSegment(startSec * 1000L, endSec * 1000L))
                 }
+                setWorkflowStage(4, "DONE", finalCuts.size.toString() + " usable highlight segments selected")
                 val requestedClipEdits = plan.optJSONArray("clip_edits")
                 val parsedClipEdits = mutableListOf<AiClipEdit>()
                 if (requestedClipEdits != null) for (i in 0 until minOf(requestedClipEdits.length(), 16)) {
@@ -613,6 +728,7 @@ class MainActivity : ComponentActivity() {
                     parsedClipEdits.add(AiClipEdit((a * 1000).toLong().coerceAtLeast(0L), (b * 1000).toLong().coerceAtMost(facts.durationMs), if (style in allowed) style else "normal", item.optDouble("brightness", 0.0).toFloat().coerceIn(-0.15f, 0.15f), item.optDouble("contrast", 0.0).toFloat().coerceIn(-0.15f, 0.15f), item.optDouble("saturation", 0.0).toFloat().coerceIn(-35f, 35f), item.optDouble("speed", 1.0).toFloat().let { if (it == 0.85f || it == 1f || it == 1.15f) it else 1f }, item.optString("reason").trim().take(120)))
                 }
                 val finalClipEdits = finalCuts.map { cut -> parsedClipEdits.firstOrNull { it.startMs < cut.endMs && it.endMs > cut.startMs } ?: AiClipEdit(cut.startMs, cut.endMs, "normal", 0f, 0f, 0f, 1f, "No justified effect selected") }
+                setWorkflowStage(5, "DONE", finalClipEdits.size.toString() + " per-clip editing decisions prepared")
                 val requestedCaptions = plan.optJSONArray("captions")
                 val parsedCaptions = mutableListOf<AiCaptionCue>()
                 if (requestedCaptions != null) {
@@ -657,6 +773,7 @@ class MainActivity : ComponentActivity() {
                     aiEditSegments = finalCuts
                     aiCaptionCues = finalCaptions
                     aiClipEdits = finalClipEdits
+                    setWorkflowStage(6, "DONE", finalCuts.size.toString() + " segments ordered for rendering")
                     trimStartInput.setText((finalCuts.first().startMs / 1000L).toString())
                     trimEndInput.setText((finalCuts.last().endMs / 1000L).toString())
                     titleInput.setText(title)
@@ -699,6 +816,7 @@ class MainActivity : ComponentActivity() {
                 }
             } catch (e: Exception) {
                 runOnUiThread { autoEditButton.isEnabled = true }
+                failRunningWorkflow(e.message ?: "AI editing pipeline failed")
                 status("AI auto edit হয়নি: ${e.message ?: "API key, internet বা video format পরীক্ষা করুন"}")
             }
         }
@@ -1337,6 +1455,7 @@ class MainActivity : ComponentActivity() {
             "anil_edited_${System.currentTimeMillis()}${if (safeMode) "_compat" else ""}.mp4"
         )
         output.delete()
+        setWorkflowStage(7, "RUNNING", exportSegments.size.toString() + " montage cuts and visual effects are being encoded")
         status(
             if (safeMode) "Compatibility export চলছে — ${exportSegments.size} montage cuts, decoder fallback এবং 30 FPS..."
             else "AI montage export হচ্ছে — ${exportSegments.size} selected cuts, high-quality H.264..."
@@ -1380,6 +1499,12 @@ class MainActivity : ComponentActivity() {
                 .setEnableFallback(true)
                 .build()
 
+            setWorkflowStage(8, "DONE", if (muteSpinner.selectedItemPosition == 1) "Source audio removed by export setting" else "Source audio preserved; AI ducking and music mixing are not implemented in this pipeline")
+            if (aiCaptionCues.isEmpty()) {
+                setWorkflowStage(9, "SKIPPED", "No timed AI captions returned")
+            } else {
+                setWorkflowStage(9, "DONE", aiCaptionCues.size.toString() + " timed subtitle cues added to export effects")
+            }
             val transformer = Transformer.Builder(this)
                 .setAssetLoaderFactory(assetLoaderFactory)
                 .setEncoderFactory(encoderFactory)
@@ -1388,33 +1513,43 @@ class MainActivity : ComponentActivity() {
                 .setEnsureFileStartsOnVideoFrameEnabled(true)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                        trimmedVideo = output
-                        uploadButton.visibility = View.VISIBLE
-                        try {
-                            exportedVideoUri = saveExportToGallery(output)
-                            status(
-                                if (safeMode) {
-                                    "Compatibility montage export সফল। ${exportSegments.size}টি cut জোড়া হয়েছে; MP4 Gallery-তে save হয়েছে।"
-                                } else {
-                                    "AI montage export সফল। ${exportSegments.size}টি selected cut জোড়া হয়েছে; MP4 Gallery-তে save হয়েছে।"
+                        setWorkflowStage(7, "DONE", exportSegments.size.toString() + " cuts and chosen effects rendered")
+                        setWorkflowStage(10, "RUNNING", "Checking rendered MP4 and media metadata")
+                        worker.execute {
+                            try {
+                                val validation = verifyRenderedOutput(output)
+                                setWorkflowStage(10, "DONE", validation)
+                                setWorkflowStage(11, "RUNNING", "Saving validated MP4 to Gallery")
+                                val savedUri = saveExportToGallery(output)
+                                runOnUiThread {
+                                    trimmedVideo = output
+                                    exportedVideoUri = savedUri
+                                    setWorkflowStage(11, "DONE", "Edited MP4 saved to Gallery")
+                                    status(
+                                        if (safeMode) {
+                                            "Compatibility montage export সফল। " + exportSegments.size + "টি cut জোড়া হয়েছে; MP4 Gallery-তে save হয়েছে।"
+                                        } else {
+                                            "AI montage export সফল। " + exportSegments.size + "টি selected cut জোড়া হয়েছে; MP4 Gallery-তে save হয়েছে।"
+                                        }
+                                    )
+                                    if (safeMode) {
+                                        workflowSummary.text = workflowSummary.text.toString() +
+                                            "\nCompatibility mode: 30 FPS basic export used for device stability."
+                                    }
                                 }
-                            )
-                        } catch (_: Exception) {
-                            status("MP4 export সফল; Gallery copy হয়নি। Edited file app storage-এ আছে।")
-                        }
-                        if (safeMode) {
-                            workflowSummary.text = workflowSummary.text.toString() +
-                                "\nCompatibility mode: 30 FPS basic export used for device stability."
+                            } catch (e: Exception) {
+                                failRunningWorkflow(e.message ?: "MP4 validation or Gallery save failed")
+                                status("MP4 render হয়েছে, কিন্তু verify/save হয়নি: " + (e.message ?: "storage error"))
+                            }
                         }
                     }
-
-                    override fun onError(
                         composition: Composition,
                         exportResult: ExportResult,
                         exportException: ExportException
                     ) {
                         output.delete()
                         if (allowCompatibilityRetry && !safeMode && shouldRetryCompatibilityExport(exportException)) {
+                            setWorkflowStage(7, "RUNNING", "Retrying with 30 FPS compatibility export")
                             uploadButton.visibility = View.GONE
                             status("Hardware codec সমস্যা হয়েছে। Decoder fallback দিয়ে 30 FPS compatibility export একবার retry হচ্ছে...")
                             Handler(Looper.getMainLooper()).postDelayed({
@@ -1423,6 +1558,7 @@ class MainActivity : ComponentActivity() {
                         } else {
                             trimmedVideo = null
                             uploadButton.visibility = View.GONE
+                            setWorkflowStage(7, "FAILED", friendlyExportError(exportException, safeMode))
                             status(friendlyExportError(exportException, safeMode))
                         }
                     }
@@ -1441,8 +1577,24 @@ class MainActivity : ComponentActivity() {
                 }, 900L)
             } else {
                 uploadButton.visibility = View.GONE
+                setWorkflowStage(7, "FAILED", e.message ?: "Export setup error")
                 status("MP4 export শুরু হয়নি: ${e.message ?: "unsupported effect বা codec configuration"}")
             }
+        }
+    }
+
+    private fun verifyRenderedOutput(file: File): String {
+        if (!file.exists() || file.length() <= 0L) throw IllegalStateException("Rendered MP4 is missing or empty")
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            if (duration <= 0L || width <= 0 || height <= 0) throw IllegalStateException("MP4 metadata validation failed")
+            return width.toString() + "×" + height + ", " + duration / 1000L + "s, " + file.length() / 1024L + "KB"
+        } finally {
+            retriever.release()
         }
     }
 
