@@ -129,3 +129,11 @@ This is an incremental editor milestone, not a claim that advanced multi-track c
 ## Product-readiness notes
 
 This build is a creator/client editing app foundation, not yet a finished Play Store commercial release. Before public distribution, complete a privacy policy and data-safety review, secure API-key storage or a properly authenticated backend, crash/ANR and device testing, accessibility checks, and Play Console policy/target-API compliance. Never ship a shared developer Gemini key inside a public APK. Each client must use a protected per-user credential flow or a server-side metered service.
+
+
+## v0.15.0 — Encrypted user credentials
+
+- Gemini API credentials are encrypted at rest with AES-GCM using a non-exportable Android Keystore key.
+- Existing legacy plaintext preference values are migrated on first read and removed from preferences after migration.
+- This does not replace a server-side proxy for a future public commercial service; users still supply their own API credential.
+- Incremented Android versionCode to 22 and versionName to 0.15.0.
