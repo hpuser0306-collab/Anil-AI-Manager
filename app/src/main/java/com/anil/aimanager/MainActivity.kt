@@ -255,8 +255,7 @@ class MainActivity : ComponentActivity() {
         val aiCard = sectionCard("01  AI ENGINE", "Gemini key একবার save ও test করুন")
         geminiKeyInput = edit("Gemini API Key")
         geminiKeyInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        val savedKey = getSharedPreferences("anil_ai_private_prefs", Context.MODE_PRIVATE)
-            .getString("gemini_api_key", "").orEmpty()
+        val savedKey = runCatching { SecureApiKeyStore.read(this) }.getOrDefault("")
         if (savedKey.isNotBlank()) geminiKeyInput.setText(savedKey)
         aiCard.addView(geminiKeyInput)
         aiCard.addView(button("SAVE & TEST AI ENGINE", Color.rgb(48, 91, 143)) {
@@ -267,8 +266,7 @@ class MainActivity : ComponentActivity() {
         val sourceCard = sectionCard("02  NEW EDIT PROJECT", "ভিডিও নির্বাচন করলেই AI analysis ও edit শুরু হবে")
         sourceCard.addView(button("＋  IMPORT VIDEO  •  START AI EDIT", Color.rgb(0, 155, 119)) {
             val key = normalizeGeminiApiKey(geminiKeyInput.text.toString()).ifBlank {
-                getSharedPreferences("anil_ai_private_prefs", Context.MODE_PRIVATE)
-                    .getString("gemini_api_key", "").orEmpty()
+                runCatching { SecureApiKeyStore.read(this) }.getOrDefault("")
             }
             if (key.isBlank()) {
                 status("আগে AI Engine-এ Gemini Key save ও test করুন।")
@@ -540,7 +538,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         val key = normalizeGeminiApiKey(geminiKeyInput.text.toString()).ifBlank {
-            getSharedPreferences("anil_ai_private_prefs", Context.MODE_PRIVATE).getString("gemini_api_key", "").orEmpty()
+            runCatching { SecureApiKeyStore.read(this) }.getOrDefault("")
         }
         if (key.isBlank()) {
             status("ভিডিওর দৃশ্য বুঝে AI edit করার জন্য Gemini API key প্রয়োজন।")
@@ -894,8 +892,8 @@ class MainActivity : ComponentActivity() {
             try {
                 val models = findGeminiVideoModels(key)
                 val model = verifyGeminiTextGeneration(key, models)
-                getSharedPreferences("anil_ai_private_prefs", Context.MODE_PRIVATE).edit().putString("gemini_api_key", key).apply()
-                status("Gemini text + vision test সফল। $model — Key private app storage-এ সেভ হয়েছে।")
+                SecureApiKeyStore.save(applicationContext, key)
+                status("Gemini text + vision test সফল। $model — Key Android Keystore দিয়ে encrypted অবস্থায় সেভ হয়েছে।")
             } catch (e: Exception) {
                 status("Gemini API Key test failed: ${e.message ?: "API key, quota ও internet পরীক্ষা করুন"}")
             }
