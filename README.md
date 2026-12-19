@@ -108,3 +108,12 @@ This is an incremental editor milestone, not a claim that advanced multi-track c
 - Includes the earlier v0.10.0 looping background-music track and v0.11.0 animated intro/end card, fade, caption styling, audio mix and HSL color presets.
 - Incremented Android versionCode to 19 and versionName to 0.12.0.
 
+
+
+## v0.13.0 — Scene-aware per-clip editing
+
+- Gemini is instructed to evaluate each selected clip independently and return a reasoned edit decision.
+- Per-clip effect choices are applied during MP4 export: restrained punch-in, saturation/color treatments, brightness/contrast adjustments, and selected slow-motion/speed-up.
+- Neutral clips remain unprocessed; effect decisions and their reasons are listed in the edit report.
+- AI prompt explicitly prioritizes removing dead air, repeated takes, failed attempts and irrelevant footage while preserving sentence/context continuity.
+- Incremented Android versionCode to 20 and versionName to 0.13.0.
