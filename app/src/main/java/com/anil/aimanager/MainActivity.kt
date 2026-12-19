@@ -1485,7 +1485,12 @@ class MainActivity : ComponentActivity() {
                 if (aiEdit.saturation != 0f && aiEdit.style !in setOf("vibrant", "cinematic", "monochrome", "warm")) videoEffects.add(HslAdjustment.Builder().adjustSaturation(aiEdit.saturation).build())
             }
             val manualSpeed = speedSpinner.selectedItem.toString().removeSuffix("x").toFloatOrNull() ?: 1f
-            val speed = if (aiEdit != null && aiEdit.speed != 1f) aiEdit.speed else manualSpeed
+            val speed = when {
+                aiEdit?.style == "slow_motion" -> 0.85f
+                aiEdit?.style == "speed_up" -> 1.15f
+                aiEdit != null && aiEdit.speed != 1f -> aiEdit.speed
+                else -> manualSpeed
+            }
             if (speed != 1f) {
                 val provider = object : SpeedProvider {
                     override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
