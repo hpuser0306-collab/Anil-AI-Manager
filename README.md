@@ -117,3 +117,15 @@ This is an incremental editor milestone, not a claim that advanced multi-track c
 - Neutral clips remain unprocessed; effect decisions and their reasons are listed in the edit report.
 - AI prompt explicitly prioritizes removing dead air, repeated takes, failed attempts and irrelevant footage while preserving sentence/context continuity.
 - Incremented Android versionCode to 20 and versionName to 0.13.0.
+
+
+## v0.14.0 — Creator/client edition
+
+- Removed the YouTube Studio, account connection, channel dashboard and upload controls from the visible app interface. The app is now focused on local video editing and exporting; users publish files themselves on their chosen platform.
+- Replaced YouTube-specific home-screen SEO wording with platform-neutral smart metadata wording.
+- Updated the AI metadata role to generate accurate, platform-neutral video metadata.
+- Incremented Android versionCode to 21 and versionName to 0.14.0.
+
+## Product-readiness notes
+
+This build is a creator/client editing app foundation, not yet a finished Play Store commercial release. Before public distribution, complete a privacy policy and data-safety review, secure API-key storage or a properly authenticated backend, crash/ANR and device testing, accessibility checks, and Play Console policy/target-API compliance. Never ship a shared developer Gemini key inside a public APK. Each client must use a protected per-user credential flow or a server-side metered service.
