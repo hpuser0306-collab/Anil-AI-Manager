@@ -138,6 +138,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var generatedDescriptionText: TextView
     private lateinit var metadataPanel: LinearLayout
     private var isShortsOutput: Boolean = false
+    private var cloudConsentGrantedForCurrentSource: Boolean = false
 
     private val workflowLabels = listOf(
         "ভিডিও import", "Media inspection", "AI scene analysis", "Speech/audio analysis",
@@ -207,6 +208,10 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            if (!cloudConsentGrantedForCurrentSource) {
+                status("Cloud AI consent না থাকায় ভিডিও upload করা হয়নি।")
+                return@registerForActivityResult
+            }
             selectedVideo = uri
             resetWorkflow()
             setWorkflowStage(0, "DONE", "Source video selected and read permission granted")
@@ -345,7 +350,7 @@ class MainActivity : ComponentActivity() {
             if (key.isBlank()) {
                 status("আগে AI Engine-এ Gemini Key save ও test করুন।")
             } else {
-                videoPicker.launch(arrayOf("video/*"))
+                requestCloudAnalysisConsent()
             }
         })
         selectedText = label("No video selected", 13f, Color.rgb(197, 212, 233))
@@ -639,7 +644,28 @@ class MainActivity : ComponentActivity() {
     private var aiCaptionCues: List<AiCaptionCue> = emptyList()
     private var aiClipEdits: List<AiClipEdit> = emptyList()
 
+    private fun requestCloudAnalysisConsent() {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Gemini Cloud AI — Permission")
+            .setMessage(
+                "ভিডিওর দৃশ্য, speech এবং audio বুঝে automatic edit plan বানাতে নির্বাচিত সম্পূর্ণ ভিডিও Google Gemini cloud service-এ upload হবে। এতে internet data এবং Gemini API quota/charge ব্যবহার হতে পারে। ভিডিওর content আপনার ফোনের বাইরে cloud service-এ পাঠানো হবে। Continue করলে আপনি এই processing-এ সম্মতি দিচ্ছেন।"
+            )
+            .setNegativeButton("Cancel") { _, _ ->
+                cloudConsentGrantedForCurrentSource = false
+                status("Cloud upload বাতিল করা হয়েছে। কোনো নতুন ভিডিও পাঠানো হয়নি।")
+            }
+            .setPositiveButton("Agree & Select Video") { _, _ ->
+                cloudConsentGrantedForCurrentSource = true
+                videoPicker.launch(arrayOf("video/*"))
+            }
+            .show()
+    }
+
     private fun runAiAutoEdit() {
+        if (!cloudConsentGrantedForCurrentSource) {
+            status("AI cloud analysis-এর আগে consent dialog থেকে Agree করতে হবে।")
+            return
+        }
         val uri = selectedVideo
         if (uri == null) {
             status("আগে ভিডিও নির্বাচন করুন।")
@@ -1499,11 +1525,16 @@ class MainActivity : ComponentActivity() {
                 .setEnableFallback(true)
                 .build()
 
-            setWorkflowStage(8, "DONE", if (muteSpinner.selectedItemPosition == 1) "Source audio removed by export setting" else "Source audio preserved; AI ducking and music mixing are not implemented in this pipeline")
+            val sourceAudioReport = if (muteSpinner.selectedItemPosition == 1) {
+                "Source audio muted by selected export setting"
+            } else {
+                "Source audio retained; AI ducking and background music mixing are not implemented in this pipeline"
+            }
+            setWorkflowStage(8, "RUNNING", sourceAudioReport)
             if (aiCaptionCues.isEmpty()) {
                 setWorkflowStage(9, "SKIPPED", "No timed AI captions returned")
             } else {
-                setWorkflowStage(9, "DONE", aiCaptionCues.size.toString() + " timed subtitle cues added to export effects")
+                setWorkflowStage(9, "RUNNING", aiCaptionCues.size.toString() + " timed subtitle cues queued for rendering")
             }
             val transformer = Transformer.Builder(this)
                 .setAssetLoaderFactory(assetLoaderFactory)
@@ -1514,6 +1545,10 @@ class MainActivity : ComponentActivity() {
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         setWorkflowStage(7, "DONE", exportSegments.size.toString() + " cuts and chosen effects rendered")
+                        setWorkflowStage(8, "DONE", sourceAudioReport + "; audio render completed")
+                        if (aiCaptionCues.isNotEmpty()) {
+                            setWorkflowStage(9, "DONE", aiCaptionCues.size.toString() + " timed caption cues rendered into the video")
+                        }
                         setWorkflowStage(10, "RUNNING", "Checking rendered MP4 and media metadata")
                         worker.execute {
                             try {
