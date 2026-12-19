@@ -578,7 +578,10 @@ class MainActivity : ComponentActivity() {
                 // Keep the original framing: landscape footage is never mislabeled as Shorts.
                 val shorts = sourceCanBeShorts && (endSec - startSec) <= 180L &&
                     requestedFormat in setOf("shorts", "auto")
-                val requestedCuts = plan.optJSONArray("segments")
+                // Prefer AI-selected beat-aligned cuts when reliable beat analysis is available.
+                // Fall back to semantic highlight segments for speech-led or non-music footage.
+                val beatCuts = plan.optJSONArray("beat_aligned_segments")
+                val requestedCuts = if (beatCuts != null && beatCuts.length() >= 2) beatCuts else plan.optJSONArray("segments")
                 val rawCuts = mutableListOf<EditSegment>()
                 if (requestedCuts != null) {
                     for (i in 0 until minOf(requestedCuts.length(), 16)) {
@@ -1090,6 +1093,9 @@ class MainActivity : ComponentActivity() {
             Use actual speech and audio where available. Do not invent dialogue, events, game outcomes, people, sponsors, or claims.
             Choose an overall selected range that represents the actual video and spoken context. If uncertain, use the full duration.
             Then select 2-8 useful source ranges within that overall range for a professional highlight montage. Preserve sentence and dialogue continuity; do not cut a sentence mid-word. Use chronological order, avoid repeated moments and dead air, and return one continuous segment if a multi-cut montage would harm context or the video is already tightly edited.
+            AUTO-CUT / MUSIC-DIRECTOR ANALYSIS:
+            Listen to the original audio and identify whether it contains speech, game audio, music, silence, or mixed audio. Estimate the music tempo (BPM) only when clearly audible, identify strong beat timestamps in seconds, and describe the energy/mood. Never invent a BPM or beat grid. If clear rhythmic music is present and beat timestamps are reliable, align montage cut points to nearby strong beats while preserving speech continuity and meaningful actions. Return beat_aligned_segments with 2-8 chronological ranges; each range must start/end close to a strong beat where practical. If no reliable beat grid exists, return an empty beat_aligned_segments array and use semantic segments instead. Do not cut rapidly just to follow every beat.
+            Recommend a background music mood/category and energy level that suits the actual video, but do not claim to have selected or added a music file. Preserve important original speech and gameplay sound. Suggest where music should duck under speech and where it can rise between speech phrases.
             Also transcribe audible speech into timed subtitle cues using start_sec and end_sec relative to the original uploaded video. Keep each cue short, use exact spoken words and the original language, split long speech into readable phrases, and return an empty captions array when speech is absent or unclear. Never fabricate speech.
             Analyze every kept clip separately. Remove dead air, repeated takes, long pauses, failed attempts and irrelevant footage, while preserving complete sentences, important context and meaningful reactions. Choose scene-specific effects only when they improve the actual clip: restrained punch-in for an important reaction, subtle color correction for dull footage, monochrome only when stylistically justified, slow motion only for a clear action moment. Do not apply random effects to every clip. Give a factual reason for each choice; use normal if no effect is needed.
             Classify as "shorts" only when the source is already vertical or square and the selected segment is at most 180 seconds; otherwise classify as "long".
@@ -1098,7 +1104,10 @@ class MainActivity : ComponentActivity() {
             Return only valid JSON with these fields:
             summary (one concise factual sentence about visible content),
             start_sec (integer), end_sec (integer), output_format ("shorts" or "long"),
-            segments (array of objects with start_sec and end_sec, 2-8 best source ranges in chronological order),
+            segments (array of objects with start_sec and end_sec, 2-8 best semantic source ranges in chronological order),
+            beat_aligned_segments (array of objects with start_sec and end_sec, 2-8 beat-aware source ranges; return [] unless reliable audible beat timestamps exist),
+            audio_analysis (object with audio_type, estimated_bpm_or_null, mood, energy, strong_beat_timestamps_sec array, speech_present boolean, music_ducking_recommendation),
+            background_music_recommendation (object with mood, genre_or_style, energy, avoid, based_on_actual_video),
             captions (array of up to 80 objects with start_sec, end_sec, and text; exact audible speech only, concise subtitle phrases around 2-5 seconds, preserve the spoken language, never invent words, return [] if no clear speech),
             clip_edits (one object per selected segment, matching exact start_sec and end_sec; reason (short factual reason), style (normal,punch_in,vibrant,cinematic,monochrome,warm,slow_motion,speed_up), brightness (-0.15 to 0.15), contrast (-0.15 to 0.15), saturation (-35 to 35), speed (0.85,1.0,1.15); choose effects only when justified by that clip's actual content; neutral values when no effect is needed),
             thumbnail_sec (integer inside one selected segment),
