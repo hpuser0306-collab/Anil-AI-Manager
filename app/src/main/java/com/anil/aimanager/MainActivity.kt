@@ -1543,6 +1543,8 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+
+                    override fun onError(
                         composition: Composition,
                         exportResult: ExportResult,
                         exportException: ExportException
