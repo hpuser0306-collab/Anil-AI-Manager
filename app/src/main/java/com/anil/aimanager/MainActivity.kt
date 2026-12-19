@@ -51,6 +51,7 @@ import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.Crop
+import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.TextOverlay
@@ -138,6 +139,7 @@ class MainActivity : ComponentActivity() {
             selectedVideo = uri
             aiEditSegments = emptyList()
             aiCaptionCues = emptyList()
+            aiClipEdits = emptyList()
             trimmedVideo = null
             exportedVideoUri = null
             isShortsOutput = false
@@ -525,9 +527,11 @@ class MainActivity : ComponentActivity() {
 
     private data class EditSegment(val startMs: Long, val endMs: Long)
     private data class AiCaptionCue(val startMs: Long, val endMs: Long, val text: String)
+    private data class AiClipEdit(val startMs: Long, val endMs: Long, val style: String, val brightness: Float, val contrast: Float, val saturation: Float, val speed: Float, val reason: String)
 
     private var aiEditSegments: List<EditSegment> = emptyList()
     private var aiCaptionCues: List<AiCaptionCue> = emptyList()
+    private var aiClipEdits: List<AiClipEdit> = emptyList()
 
     private fun runAiAutoEdit() {
         val uri = selectedVideo
@@ -597,6 +601,17 @@ class MainActivity : ComponentActivity() {
                 val finalCuts = mergedCuts.take(10).ifEmpty {
                     listOf(EditSegment(startSec * 1000L, endSec * 1000L))
                 }
+                val requestedClipEdits = plan.optJSONArray("clip_edits")
+                val parsedClipEdits = mutableListOf<AiClipEdit>()
+                if (requestedClipEdits != null) for (i in 0 until minOf(requestedClipEdits.length(), 16)) {
+                    val item = requestedClipEdits.optJSONObject(i) ?: continue
+                    val a = item.optDouble("start_sec", Double.NaN); val b = item.optDouble("end_sec", Double.NaN)
+                    if (!a.isFinite() || !b.isFinite() || b <= a) continue
+                    val style = item.optString("style", "normal").lowercase(Locale.ROOT)
+                    val allowed = setOf("normal", "punch_in", "vibrant", "cinematic", "monochrome", "warm", "slow_motion", "speed_up")
+                    parsedClipEdits.add(AiClipEdit((a * 1000).toLong().coerceAtLeast(0L), (b * 1000).toLong().coerceAtMost(facts.durationMs), if (style in allowed) style else "normal", item.optDouble("brightness", 0.0).toFloat().coerceIn(-0.15f, 0.15f), item.optDouble("contrast", 0.0).toFloat().coerceIn(-0.15f, 0.15f), item.optDouble("saturation", 0.0).toFloat().coerceIn(-35f, 35f), item.optDouble("speed", 1.0).toFloat().let { if (it == 0.85f || it == 1f || it == 1.15f) it else 1f }, item.optString("reason").trim().take(120)))
+                }
+                val finalClipEdits = finalCuts.map { cut -> parsedClipEdits.firstOrNull { it.startMs < cut.endMs && it.endMs > cut.startMs } ?: AiClipEdit(cut.startMs, cut.endMs, "normal", 0f, 0f, 0f, 1f, "No justified effect selected") }
                 val requestedCaptions = plan.optJSONArray("captions")
                 val parsedCaptions = mutableListOf<AiCaptionCue>()
                 if (requestedCaptions != null) {
@@ -640,6 +655,7 @@ class MainActivity : ComponentActivity() {
                     isShortsOutput = shorts
                     aiEditSegments = finalCuts
                     aiCaptionCues = finalCaptions
+                    aiClipEdits = finalClipEdits
                     trimStartInput.setText((finalCuts.first().startMs / 1000L).toString())
                     trimEndInput.setText((finalCuts.last().endMs / 1000L).toString())
                     titleInput.setText(title)
@@ -669,6 +685,7 @@ class MainActivity : ComponentActivity() {
                             append("\n  ").append(index + 1).append(". ")
                             append(cut.startMs / 1000L).append("–").append(cut.endMs / 1000L).append(" sec")
                         }
+                        finalClipEdits.forEachIndexed { index, edit -> append("\nClip ").append(index + 1).append(" effect: ").append(edit.style).append(if (edit.reason.isNotBlank()) " — ${edit.reason}" else "") }
                         append("\nAuto subtitles: ").append(finalCaptions.size).append(" timed captions")
                         append("\nAI thumbnail frame: ").append(thumbnailSec).append(" sec")
                         append("\nExport target: source resolution where supported; device codec fallback may lower output size; no artificial 4K upscaling")
@@ -1074,6 +1091,7 @@ class MainActivity : ComponentActivity() {
             Choose an overall selected range that represents the actual video and spoken context. If uncertain, use the full duration.
             Then select 2-8 useful source ranges within that overall range for a professional highlight montage. Preserve sentence and dialogue continuity; do not cut a sentence mid-word. Use chronological order, avoid repeated moments and dead air, and return one continuous segment if a multi-cut montage would harm context or the video is already tightly edited.
             Also transcribe audible speech into timed subtitle cues using start_sec and end_sec relative to the original uploaded video. Keep each cue short, use exact spoken words and the original language, split long speech into readable phrases, and return an empty captions array when speech is absent or unclear. Never fabricate speech.
+            Analyze every kept clip separately. Remove dead air, repeated takes, long pauses, failed attempts and irrelevant footage, while preserving complete sentences, important context and meaningful reactions. Choose scene-specific effects only when they improve the actual clip: restrained punch-in for an important reaction, subtle color correction for dull footage, monochrome only when stylistically justified, slow motion only for a clear action moment. Do not apply random effects to every clip. Give a factual reason for each choice; use normal if no effect is needed.
             Classify as "shorts" only when the source is already vertical or square and the selected segment is at most 180 seconds; otherwise classify as "long".
             Choose thumbnail_sec inside the selected segment at a visually clear, expressive, representative moment (avoid black frames, transitions and blurry frames).
             Recommend subtle edits only when they improve the actual footage. Preserve source quality and do not claim upscaling creates real detail.
@@ -1082,6 +1100,7 @@ class MainActivity : ComponentActivity() {
             start_sec (integer), end_sec (integer), output_format ("shorts" or "long"),
             segments (array of objects with start_sec and end_sec, 2-8 best source ranges in chronological order),
             captions (array of up to 80 objects with start_sec, end_sec, and text; exact audible speech only, concise subtitle phrases around 2-5 seconds, preserve the spoken language, never invent words, return [] if no clear speech),
+            clip_edits (one object per selected segment, matching exact start_sec and end_sec; reason (short factual reason), style (normal,punch_in,vibrant,cinematic,monochrome,warm,slow_motion,speed_up), brightness (-0.15 to 0.15), contrast (-0.15 to 0.15), saturation (-35 to 35), speed (0.85,1.0,1.15); choose effects only when justified by that clip's actual content; neutral values when no effect is needed),
             thumbnail_sec (integer inside one selected segment),
             title (max 95 characters, accurate and compelling),
             description (useful natural description, no keyword stuffing, include 3 relevant hashtags),
@@ -1423,6 +1442,7 @@ class MainActivity : ComponentActivity() {
     private fun buildEditEffects(safeMode: Boolean, segment: EditSegment): Effects {
         val videoEffects = mutableListOf<androidx.media3.common.Effect>()
         val audioProcessors = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
+        val aiEdit = aiClipEdits.firstOrNull { it.startMs < segment.endMs && it.endMs > segment.startMs }
         if (!safeMode) {
             val rotation = when (rotateSpinner.selectedItemPosition) {
                 1 -> 90f
@@ -1452,7 +1472,20 @@ class MainActivity : ComponentActivity() {
                     createCaptionBitmap(caption, captionPositionSpinner.selectedItemPosition)
                 ))))
             }
-            val speed = speedSpinner.selectedItem.toString().removeSuffix("x").toFloatOrNull() ?: 1f
+            if (aiEdit != null) {
+                when (aiEdit.style) {
+                    "punch_in" -> videoEffects.add(ScaleAndRotateTransformation.Builder().setScale(1.10f, 1.10f).build())
+                    "vibrant" -> videoEffects.add(HslAdjustment.Builder().adjustSaturation(22f).build())
+                    "cinematic" -> videoEffects.add(HslAdjustment.Builder().adjustSaturation(-12f).adjustLightness(-2f).build())
+                    "monochrome" -> videoEffects.add(HslAdjustment.Builder().adjustSaturation(-100f).build())
+                    "warm" -> videoEffects.add(HslAdjustment.Builder().adjustHue(6f).adjustSaturation(8f).build())
+                }
+                if (aiEdit.brightness != 0f) videoEffects.add(Brightness(aiEdit.brightness))
+                if (aiEdit.contrast != 0f) videoEffects.add(Contrast(aiEdit.contrast))
+                if (aiEdit.saturation != 0f && aiEdit.style !in setOf("vibrant", "cinematic", "monochrome", "warm")) videoEffects.add(HslAdjustment.Builder().adjustSaturation(aiEdit.saturation).build())
+            }
+            val manualSpeed = speedSpinner.selectedItem.toString().removeSuffix("x").toFloatOrNull() ?: 1f
+            val speed = if (aiEdit != null && aiEdit.speed != 1f) aiEdit.speed else manualSpeed
             if (speed != 1f) {
                 val provider = object : SpeedProvider {
                     override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
