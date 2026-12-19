@@ -13,6 +13,8 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ImageView
+import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
@@ -61,7 +63,8 @@ class TimelineEditorActivity : ComponentActivity() {
         val name: String,
         val durationMs: Long,
         var startMs: Long = 0L,
-        var endMs: Long = durationMs
+        var endMs: Long = durationMs,
+        val thumbnail: Bitmap? = null
     )
 
     private val clips = mutableListOf<Clip>()
@@ -69,6 +72,7 @@ class TimelineEditorActivity : ComponentActivity() {
     private var musicTrackName: String = ""
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var clipList: LinearLayout
+    private lateinit var timelineStrip: LinearLayout
     private lateinit var statusView: TextView
     private lateinit var playerView: PlayerView
     private lateinit var ratioSpinner: Spinner
@@ -131,15 +135,37 @@ class TimelineEditorActivity : ComponentActivity() {
             val imported = fresh.mapNotNull { uri ->
                 try {
                     val retriever = MediaMetadataRetriever()
-                    retriever.setDataSource(this, uri)
-                    val duration = retriever.extractMetadata(
-                        MediaMetadataRetriever.METADATA_KEY_DURATION
-                    )?.toLongOrNull() ?: 0L
-                    retriever.release()
+                    var duration = 0L
+                    var thumbnail: Bitmap? = null
+                    try {
+                        retriever.setDataSource(this, uri)
+                        duration = retriever.extractMetadata(
+                            MediaMetadataRetriever.METADATA_KEY_DURATION
+                        )?.toLongOrNull() ?: 0L
+                        val sourceFrame = retriever.getFrameAtTime(
+                            0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                        )
+                        if (sourceFrame != null) {
+                            val scale = minOf(1f, 360f / sourceFrame.width.coerceAtLeast(1))
+                            thumbnail = if (scale < 1f) {
+                                Bitmap.createScaledBitmap(
+                                    sourceFrame,
+                                    (sourceFrame.width * scale).toInt().coerceAtLeast(1),
+                                    (sourceFrame.height * scale).toInt().coerceAtLeast(1),
+                                    true
+                                ).also { scaled ->
+                                    if (scaled !== sourceFrame) sourceFrame.recycle()
+                                }
+                            } else sourceFrame
+                        }
+                    } finally {
+                        retriever.release()
+                    }
                     if (duration <= 0L) null else Clip(
                         uri = uri,
                         name = displayName(uri),
-                        durationMs = duration
+                        durationMs = duration,
+                        thumbnail = thumbnail
                     )
                 } catch (_: Exception) {
                     null
@@ -189,7 +215,21 @@ class TimelineEditorActivity : ComponentActivity() {
         root.addView(actionButton("＋  একসঙ্গে একাধিক ভিডিও যোগ করুন", Color.rgb(0, 145, 112)) {
             videoPicker.launch(arrayOf("video/*"))
         })
-        root.addView(label("PRIMARY VIDEO TRACK", 12f, Color.rgb(105, 183, 255), true))
+        root.addView(label("PRIMARY VIDEO TRACK  /  VISUAL TIMELINE", 12f, Color.rgb(105, 183, 255), true))
+        val visualLane = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.density * 116).toInt()
+            ).apply { bottomMargin = 8 }
+        }
+        timelineStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(2, 4, 2, 4)
+        }
+        visualLane.addView(timelineStrip)
+        root.addView(visualLane)
         clipList = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(Color.rgb(16, 25, 42), 16)
@@ -273,11 +313,41 @@ class TimelineEditorActivity : ComponentActivity() {
 
     private fun refreshTimeline() {
         clipList.removeAllViews()
+        timelineStrip.removeAllViews()
         if (clips.isEmpty()) {
             clipList.addView(label("এখনো কোনো clip যোগ করা হয়নি।", 13f, Color.LTGRAY))
+            timelineStrip.addView(label("Import করা clip-এর frame এখানে visual timeline-এ দেখাবে।", 11f, Color.LTGRAY))
             return
         }
         clips.forEachIndexed { index, clip ->
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(5, 4, 5, 4)
+                background = rounded(Color.rgb(27, 40, 62), 10)
+                layoutParams = LinearLayout.LayoutParams(
+                    (resources.displayMetrics.density * 132).toInt(),
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = 7 }
+                setOnClickListener { previewClip(index) }
+            }
+            val frame = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageBitmap(clip.thumbnail)
+                setBackgroundColor(Color.rgb(8, 13, 22))
+                layoutParams = LinearLayout.LayoutParams(
+                    (resources.displayMetrics.density * 122).toInt(),
+                    (resources.displayMetrics.density * 68).toInt()
+                )
+                contentDescription = "Clip " + (index + 1) + " thumbnail"
+            }
+            tile.addView(frame)
+            tile.addView(label(
+                "CLIP " + (index + 1) + "  •  " + seconds(clip.endMs - clip.startMs) + "s",
+                9f, Color.rgb(177, 215, 245), true
+            ))
+            timelineStrip.addView(tile)
+
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(10, 8, 10, 10)
