@@ -137,3 +137,12 @@ This build is a creator/client editing app foundation, not yet a finished Play S
 - Existing legacy plaintext preference values are migrated on first read and removed from preferences after migration.
 - This does not replace a server-side proxy for a future public commercial service; users still supply their own API credential.
 - Incremented Android versionCode to 22 and versionName to 0.15.0.
+
+
+## v0.15.0 implementation increment
+
+- Replaced plaintext Gemini preference writes with AES-GCM encryption backed by a non-exportable Android Keystore AES key. Existing stored plaintext key values are migrated the first time they are read.
+- Added a visible stage dashboard and timestamped activity log driven by actual import, analysis, decision, render, validation and Gallery-save callbacks. The displayed completion percentage is based on completed stages, not a timer.
+- Validates an exported MP4 by reopening it and checking its duration and video dimensions before the Gallery-save stage is marked complete.
+- Added a real source-frame thumbnail strip for imported timeline clips; tapping a thumbnail previews that clip.
+- This is still an incremental product foundation. It does not yet implement Room project persistence, a true independent multi-track compositor, a frame-accurate scrubber, WorkManager-based recovery, beat detection/synchronization, AI-selected music, dialogue ducking, stabilization, chroma key or subject-aware background removal. Device testing on the Motorola G85 remains necessary.
