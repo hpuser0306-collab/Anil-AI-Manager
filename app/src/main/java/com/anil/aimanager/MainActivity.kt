@@ -247,7 +247,7 @@ class MainActivity : ComponentActivity() {
         intro.addView(capabilityRow1)
         val capabilityRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         capabilityRow2.addView(featureChip("THUMBNAIL"))
-        capabilityRow2.addView(featureChip("YOUTUBE SEO"))
+        capabilityRow2.addView(featureChip("SMART METADATA"))
         capabilityRow2.addView(featureChip("MP4 EXPORT"))
         intro.addView(capabilityRow2)
         page.addView(intro)
@@ -315,7 +315,7 @@ class MainActivity : ComponentActivity() {
             runAiAutoEdit()
         }.apply { visibility = View.GONE }
 
-        metadataPanel = sectionCard("03  AI EDIT REPORT", "Analysis, selected clip and generated YouTube details")
+        metadataPanel = sectionCard("03  AI EDIT REPORT", "Scene analysis, edit decisions and export details")
             .apply { visibility = View.GONE }
         workflowSummary = label("AI report will appear here.", 13f, Color.rgb(140, 225, 194))
         generatedTitleText = label("", 13f, Color.WHITE, true)
@@ -349,14 +349,14 @@ class MainActivity : ComponentActivity() {
             uploadToYouTube()
         }.apply { visibility = View.GONE }
         youtubeCard.addView(uploadButton)
-        page.addView(youtubeCard)
+        // Publishing integrations are intentionally excluded from this creator/client editor build.
 
         val statusCard = sectionCard("LIVE STATUS", "Current operation and useful error details")
         statusText = label("Ready — save and test Gemini, then import a video.", 13f, Color.rgb(140, 231, 188), true)
         statusCard.addView(statusText)
         page.addView(statusCard)
         page.addView(label(
-            "Your original video stays unchanged. AI exports a separate MP4. YouTube upload stays Private and only starts after you press Upload.",
+            "Your original video stays unchanged. AI exports a separate MP4 file that you can review and share yourself.",
             11f, Color.rgb(132, 146, 168)
         ))
         setContentView(scroll)
@@ -1084,7 +1084,7 @@ class MainActivity : ComponentActivity() {
     ): JSONObject {
         val models = findGeminiVideoModels(apiKey)
         val prompt = """
-            You are the visual editor and YouTube metadata strategist for Anil Roy 0.2.
+            You are a professional AI video editor and metadata strategist.
             Analyze the COMPLETE uploaded video, including visual scenes, spoken words, original audio and timing.
             Video filename: $fileName
             Creator context: $topic
@@ -1192,7 +1192,7 @@ class MainActivity : ComponentActivity() {
             ?: throw IllegalStateException("এই API key-তে generateContent model নেই")
 
         val prompt = """
-            You are a YouTube SEO editor for the channel Anil Roy 0.2.
+            You are a professional video metadata editor. Create accurate, platform-neutral metadata.
             Create accurate metadata for this video. Do not invent events or claim things not supplied.
             Video filename: $fileName
             Creator's topic/context: $topic
