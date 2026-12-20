@@ -13,7 +13,7 @@ data class SavedClip(
 
 /** Stores project metadata and granted media URIs locally; never copies source media bytes. */
 class ProjectStore(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "anil_studio_projects.db", null, 1) {
+    SQLiteOpenHelper(context.applicationContext, "anil_studio_projects.db", null, 2) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -24,17 +24,33 @@ class ProjectStore(context: Context) :
         db.execSQL("""CREATE TABLE projects (
             id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, updated_at INTEGER NOT NULL
         )""".trimIndent())
-        db.execSQL("""CREATE TABLE clips (
-            project_id TEXT NOT NULL, uri TEXT NOT NULL, name TEXT NOT NULL,
-            duration_ms INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL,
-            sort_order INTEGER NOT NULL, PRIMARY KEY(project_id, uri),
-            FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
-        )""".trimIndent())
+        createClipsTable(db)
         db.execSQL("CREATE INDEX idx_projects_updated ON projects(updated_at DESC)")
         db.execSQL("CREATE INDEX idx_clips_project_order ON clips(project_id, sort_order)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    private fun createClipsTable(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE clips (
+            project_id TEXT NOT NULL, uri TEXT NOT NULL, name TEXT NOT NULL,
+            duration_ms INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL,
+            sort_order INTEGER NOT NULL, PRIMARY KEY(project_id, sort_order),
+            FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+        )""".trimIndent())
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL("DROP INDEX IF EXISTS idx_clips_project_order")
+            db.execSQL("ALTER TABLE clips RENAME TO clips_v1")
+            createClipsTable(db)
+            db.execSQL("""INSERT INTO clips
+                (project_id, uri, name, duration_ms, start_ms, end_ms, sort_order)
+                SELECT project_id, uri, name, duration_ms, start_ms, end_ms, sort_order
+                FROM clips_v1""".trimIndent())
+            db.execSQL("DROP TABLE clips_v1")
+            db.execSQL("CREATE INDEX idx_clips_project_order ON clips(project_id, sort_order)")
+        }
+    }
 
     fun saveProject(id: String, title: String, clips: List<SavedClip>) {
         val db = writableDatabase
