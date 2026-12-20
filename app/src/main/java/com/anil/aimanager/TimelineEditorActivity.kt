@@ -22,6 +22,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,6 +49,7 @@ import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.ProgressHolder
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import android.graphics.Bitmap
@@ -176,6 +178,23 @@ class TimelineEditorActivity : ComponentActivity() {
     private lateinit var watermarkInput: EditText
     private var player: ExoPlayer? = null
     private var exporting = false
+    private var activeTransformer: Transformer? = null
+    private var exportCancelRequested = false
+    private lateinit var exportProgressBar: ProgressBar
+    private lateinit var exportProgressLabel: TextView
+    private lateinit var cancelExportButton: Button
+    private val exportProgressTicker = object : Runnable {
+        override fun run() {
+            val transformer = activeTransformer ?: return
+            val holder = ProgressHolder()
+            val state = transformer.getProgress(holder)
+            if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+                exportProgressBar.progress = holder.progress.coerceIn(0, 100)
+                exportProgressLabel.text = "RENDERING  ${holder.progress.coerceIn(0, 100)}%"
+            }
+            mainHandler.postDelayed(this, 500L)
+        }
+    }
 
     private val audioPicker = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
@@ -471,6 +490,19 @@ class TimelineEditorActivity : ComponentActivity() {
             persistProjectSettings()
             exportTimeline()
         })
+        exportProgressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = View.GONE
+        }
+        root.addView(exportProgressBar)
+        exportProgressLabel = label("EXPORT READY", 11f, Color.rgb(155, 199, 237))
+        exportProgressLabel.visibility = View.GONE
+        root.addView(exportProgressLabel)
+        cancelExportButton = actionButton("CANCEL EXPORT", Color.rgb(145, 58, 65)) {
+            cancelActiveExport()
+        }.apply { visibility = View.GONE }
+        root.addView(cancelExportButton)
         statusView = label("Ready — প্রথমে এক বা একাধিক ভিডিও যোগ করুন।", 13f, Color.rgb(140, 231, 188), true)
         root.addView(statusView)
         root.addView(actionButton("←  MAIN AI STUDIO", Color.rgb(48, 70, 102)) {
@@ -820,6 +852,36 @@ class TimelineEditorActivity : ComponentActivity() {
         setStatus("Timeline order update হয়েছে।")
     }
 
+    private fun cancelActiveExport() {
+        val active = activeTransformer
+        if (active == null || !exporting) return
+        exportCancelRequested = true
+        cancelExportButton.isEnabled = false
+        setStatus("Export cancel করা হচ্ছে...")
+        runCatching { active.cancel() }
+            .onFailure { setStatus("Cancel request failed: ${it.message ?: "unknown error"}") }
+    }
+
+    private fun resetExportUi(message: String, success: Boolean = false) {
+        mainHandler.removeCallbacks(exportProgressTicker)
+        activeTransformer = null
+        exporting = false
+        runOnUiThread {
+            if (::cancelExportButton.isInitialized) {
+                cancelExportButton.visibility = View.GONE
+                cancelExportButton.isEnabled = true
+            }
+            if (::exportProgressBar.isInitialized) {
+                exportProgressBar.progress = if (success) 100 else exportProgressBar.progress
+                exportProgressBar.visibility = if (success) View.VISIBLE else View.GONE
+            }
+            if (::exportProgressLabel.isInitialized) {
+                exportProgressLabel.text = if (success) "EXPORT COMPLETE  100%" else message
+                exportProgressLabel.visibility = if (success) View.VISIBLE else View.GONE
+            }
+        }
+    }
+
     private fun exportTimeline() {
         if (exporting) return
         if (clips.isEmpty()) {
@@ -846,6 +908,15 @@ class TimelineEditorActivity : ComponentActivity() {
             return
         }
         exporting = true
+        exportCancelRequested = false
+        if (::exportProgressBar.isInitialized) {
+            exportProgressBar.progress = 0
+            exportProgressBar.visibility = View.VISIBLE
+            exportProgressLabel.visibility = View.VISIBLE
+            exportProgressLabel.text = "RENDERING  0%"
+            cancelExportButton.visibility = View.VISIBLE
+            cancelExportButton.isEnabled = true
+        }
         setStatus("Timeline render হচ্ছে — ${editedItems.size}টি clip এক MP4-তে জোড়া হচ্ছে...")
         val mainSequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
         val sequences = mutableListOf(mainSequence)
@@ -873,7 +944,7 @@ class TimelineEditorActivity : ComponentActivity() {
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    exporting = false
+                    resetExportUi("Export complete", success = true)
                     worker.execute {
                         try {
                             val saved = saveExport(output)
@@ -896,16 +967,21 @@ class TimelineEditorActivity : ComponentActivity() {
                     exportResult: ExportResult,
                     exportException: ExportException
                 ) {
-                    exporting = false
+                    resetExportUi("Export failed")
                     output.delete()
-                    setStatus("Export error ${exportException.errorCode}: ${exportException.message ?: "unsupported media or codec"}")
+                    setStatus(if (exportCancelRequested) "Export বাতিল হয়েছে।"
+                        else "Export error ${exportException.errorCode}: ${exportException.message ?: "unsupported media or codec"}")
+                    exportCancelRequested = false
                 }
             })
             .build()
+        activeTransformer = transformer
         try {
             transformer.start(composition, output.absolutePath)
+            mainHandler.removeCallbacks(exportProgressTicker)
+            mainHandler.post(exportProgressTicker)
         } catch (e: Exception) {
-            exporting = false
+            resetExportUi("Export start failed")
             output.delete()
             setStatus("Export শুরু হয়নি: ${e.message ?: "একবার আবার চেষ্টা করুন"}")
         }
