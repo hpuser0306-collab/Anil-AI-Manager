@@ -33,6 +33,28 @@ class ProjectStoreTest {
     }
 
     @Test
+    fun splitAndDuplicateClipsCanReuseTheSameSourceUri() {
+        val context = RuntimeEnvironment.getApplication()
+        val store = ProjectStore(context)
+        val projectId = "project-test-duplicate-source"
+        store.saveProject(
+            projectId,
+            "Split source",
+            listOf(
+                SavedClip("content://media/source", "source.mp4", 10_000, 0, 5_000, 0),
+                SavedClip("content://media/source", "source.mp4 (Split 2)", 10_000, 5_000, 10_000, 1),
+                SavedClip("content://media/source", "source.mp4 (Copy)", 10_000, 0, 10_000, 2)
+            )
+        )
+
+        val restored = store.clips(projectId)
+        assertEquals(3, restored.size)
+        assertTrue(restored.all { it.uri == "content://media/source" })
+        assertEquals(listOf(0, 1, 2), restored.map { it.sortOrder })
+        store.close()
+    }
+
+    @Test
     fun replacingProjectSnapshotRemovesDeletedClips() {
         val context = RuntimeEnvironment.getApplication()
         val store = ProjectStore(context)
