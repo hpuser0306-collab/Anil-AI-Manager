@@ -134,8 +134,8 @@ class TimelineEditorActivity : ComponentActivity() {
     private lateinit var projectStore: ProjectStore
     private lateinit var projectId: String
     private var projectTitle: String = "Untitled project"
-    private var musicTrack: Uri? = null
-    private var musicTrackName: String = ""
+    private data class AudioTrack(val uri: Uri, val name: String, var gainIndex: Int = 1)
+    private val audioTracks = mutableListOf<AudioTrack>()
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var clipList: LinearLayout
     private lateinit var timelineStrip: LinearLayout
@@ -146,8 +146,7 @@ class TimelineEditorActivity : ComponentActivity() {
     private lateinit var speedSpinner: Spinner
     private lateinit var brightnessSpinner: Spinner
     private lateinit var contrastSpinner: Spinner
-    private lateinit var musicVolumeSpinner: Spinner
-    private lateinit var musicStatusView: TextView
+    private lateinit var audioTrackList: LinearLayout
     private lateinit var introTitleInput: EditText
     private lateinit var introSubtitleInput: EditText
     private lateinit var introColorSpinner: Spinner
@@ -165,18 +164,25 @@ class TimelineEditorActivity : ComponentActivity() {
     private var exporting = false
 
     private val audioPicker = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@registerForActivityResult
-        try {
-            contentResolver.takePersistableUriPermission(
-                uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        } catch (_: Exception) { }
-        musicTrack = uri
-        musicTrackName = displayName(uri)
-        if (::musicStatusView.isInitialized) musicStatusView.text = "BGM TRACK: $musicTrackName"
-        setStatus("Background music track যোগ হয়েছে। Export করলে main video audio-এর সঙ্গে mix হবে।")
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { selected ->
+        if (selected.isNullOrEmpty()) return@registerForActivityResult
+        var added = 0
+        selected.distinct().forEach { uri ->
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) { }
+            if (audioTracks.none { it.uri == uri }) {
+                audioTracks.add(AudioTrack(uri, displayName(uri)))
+                added++
+            }
+        }
+        refreshAudioTracks()
+        persistProjectSettings()
+        setStatus(if (added == 0) "এই audio track আগে থেকেই আছে।"
+            else "${added}টি audio track যোগ হয়েছে। প্রতিটি track-এর volume আলাদা নিয়ন্ত্রণ করুন।")
     }
 
     private val videoPicker = registerForActivityResult(
@@ -259,6 +265,7 @@ class TimelineEditorActivity : ComponentActivity() {
         projectTitle = intent.getStringExtra("project_title") ?: "ANIL Project"
         prefs.edit().putString("active_project_id", projectId).apply()
         buildScreen()
+        restoreProjectSettings()
         restoreProjectClips()
     }
 
@@ -368,23 +375,17 @@ class TimelineEditorActivity : ComponentActivity() {
         historyActions.addView(actionButton("↷ REDO", Color.rgb(57, 78, 112)) { redoEdit() },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 5 })
         root.addView(historyActions)
-        root.addView(label("AUDIO TRACK  /  BACKGROUND MUSIC", 12f, Color.rgb(105, 183, 255), true))
-        musicStatusView = label("BGM TRACK: None selected", 12f, Color.rgb(155, 199, 237))
-        root.addView(musicStatusView)
-        root.addView(label("AUDIO LANE  /  separate background track", 10f, Color.rgb(190, 170, 255), true))
-        root.addView(label("BGM waveform preview is not available yet; selected audio is mixed during export.", 10f, Color.LTGRAY))
-        root.addView(actionButton("♫  ADD BACKGROUND MUSIC  •  AUDIO FILE", Color.rgb(77, 91, 160)) {
+        root.addView(label("AUDIO TRACKS  /  MULTI-LAYER MUSIC", 12f, Color.rgb(105, 183, 255), true))
+        root.addView(actionButton("♫  ADD ONE OR MORE AUDIO TRACKS", Color.rgb(77, 91, 160)) {
             audioPicker.launch(arrayOf("audio/*"))
         })
-        root.addView(actionButton("REMOVE BACKGROUND MUSIC", Color.rgb(105, 60, 70)) {
-            musicTrack = null
-            musicTrackName = ""
-            musicStatusView.text = "BGM TRACK: None selected"
-            setStatus("Background music track remove হয়েছে।")
-        })
-        root.addView(label("Music volume (original video audio stays enabled)", 11f, Color.LTGRAY))
-        musicVolumeSpinner = spinner(listOf("10%", "20%", "30%", "40%", "50%", "65%", "80%", "100%"), 1)
-        root.addView(musicVolumeSpinner)
+        audioTrackList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.rgb(16, 25, 42), 12)
+            setPadding(8, 8, 8, 8)
+        }
+        root.addView(audioTrackList)
+        root.addView(label("প্রতিটি audio track-এর volume আলাদা। মূল ভিডিওর audio চালু থাকবে।", 10f, Color.LTGRAY))
 
         root.addView(label("PROJECT-WIDE EDITS", 12f, Color.rgb(105, 183, 255), true))
         ratioSpinner = spinner(listOf("Original ratio", "YouTube 16:9", "Shorts 9:16", "Square 1:1"))
@@ -432,7 +433,11 @@ class TimelineEditorActivity : ComponentActivity() {
         root.addView(transitionSpinner)
         root.addView(originalAudioVolumeSpinner)
 
+        root.addView(actionButton("▶  PLAY FULL TIMELINE PREVIEW", Color.rgb(48, 91, 143)) {
+            previewTimeline()
+        })
         root.addView(actionButton("EXPORT TIMELINE  •  MP4", Color.rgb(0, 155, 119)) {
+            persistProjectSettings()
             exportTimeline()
         })
         statusView = label("Ready — প্রথমে এক বা একাধিক ভিডিও যোগ করুন।", 13f, Color.rgb(140, 231, 188), true)
@@ -518,25 +523,166 @@ class TimelineEditorActivity : ComponentActivity() {
         persistTimeline()
     }
 
+    private fun mediaItemForClip(clip: Clip): MediaItem = MediaItem.Builder()
+        .setUri(clip.uri)
+        .setClippingConfiguration(
+            MediaItem.ClippingConfiguration.Builder()
+                .setStartPositionMs(clip.startMs)
+                .setEndPositionMs(clip.endMs)
+                .build()
+        )
+        .build()
+
+    private fun ensurePlayer(): ExoPlayer = player ?: ExoPlayer.Builder(this).build().also {
+        player = it
+        playerView.player = it
+    }
+
+
+    private fun refreshAudioTracks() {
+        if (!::audioTrackList.isInitialized) return
+        audioTrackList.removeAllViews()
+        if (audioTracks.isEmpty()) {
+            audioTrackList.addView(label("এখনো audio track যোগ করা হয়নি।", 11f, Color.LTGRAY))
+            return
+        }
+        val levels = listOf("10%", "20%", "30%", "40%", "50%", "65%", "80%", "100%")
+        audioTracks.forEachIndexed { index, track ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(8, 8, 8, 8)
+                background = rounded(Color.rgb(27, 40, 62), 10)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = 7 }
+            }
+            row.addView(label("${index + 1}. ${track.name}", 12f, Color.WHITE, true))
+            val controls = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val gain = spinner(levels, track.gainIndex.coerceIn(levels.indices))
+            gain.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            gain.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+                override fun onItemSelected(
+                    parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long
+                ) {
+                    track.gainIndex = position
+                    persistProjectSettings()
+                }
+            }
+            controls.addView(gain)
+            controls.addView(actionButton("REMOVE", Color.rgb(105, 60, 70)) {
+                audioTracks.remove(track)
+                refreshAudioTracks()
+                persistProjectSettings()
+                setStatus("Audio track remove হয়েছে।")
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = 8 })
+            row.addView(controls)
+            audioTrackList.addView(row)
+        }
+    }
+
+    private fun persistProjectSettings() {
+        if (!::projectId.isInitialized) return
+        runCatching {
+            val data = org.json.JSONObject()
+            fun putSpinner(key: String, view: Spinner) { data.put(key, view.selectedItemPosition) }
+            if (::ratioSpinner.isInitialized) putSpinner("ratio", ratioSpinner)
+            if (::rotationSpinner.isInitialized) putSpinner("rotation", rotationSpinner)
+            if (::speedSpinner.isInitialized) putSpinner("speed", speedSpinner)
+            if (::brightnessSpinner.isInitialized) putSpinner("brightness", brightnessSpinner)
+            if (::contrastSpinner.isInitialized) putSpinner("contrast", contrastSpinner)
+            if (::introColorSpinner.isInitialized) putSpinner("introColor", introColorSpinner)
+            if (::captionPositionSpinner.isInitialized) putSpinner("captionPosition", captionPositionSpinner)
+            if (::captionSizeSpinner.isInitialized) putSpinner("captionSize", captionSizeSpinner)
+            if (::captionColorSpinner.isInitialized) putSpinner("captionColor", captionColorSpinner)
+            if (::transitionSpinner.isInitialized) putSpinner("transition", transitionSpinner)
+            if (::originalAudioVolumeSpinner.isInitialized) putSpinner("originalAudioVolume", originalAudioVolumeSpinner)
+            if (::colorPresetSpinner.isInitialized) putSpinner("colorPreset", colorPresetSpinner)
+            if (::introTitleInput.isInitialized) data.put("introTitle", introTitleInput.text.toString())
+            if (::introSubtitleInput.isInitialized) data.put("introSubtitle", introSubtitleInput.text.toString())
+            if (::outroTitleInput.isInitialized) data.put("outroTitle", outroTitleInput.text.toString())
+            if (::outroSubtitleInput.isInitialized) data.put("outroSubtitle", outroSubtitleInput.text.toString())
+            if (::captionInput.isInitialized) data.put("caption", captionInput.text.toString())
+            if (::watermarkInput.isInitialized) data.put("watermark", watermarkInput.text.toString())
+            val tracks = org.json.JSONArray()
+            audioTracks.forEach { track ->
+                tracks.put(org.json.JSONObject()
+                    .put("uri", track.uri.toString())
+                    .put("name", track.name)
+                    .put("gain", track.gainIndex))
+            }
+            data.put("audioTracks", tracks)
+            getSharedPreferences("anil_project_settings", MODE_PRIVATE)
+                .edit().putString(projectId, data.toString()).apply()
+        }.onFailure { setStatus("Project settings save failed: " + (it.message ?: "storage error")) }
+    }
+
+    private fun restoreProjectSettings() {
+        val raw = getSharedPreferences("anil_project_settings", MODE_PRIVATE)
+            .getString(projectId, null) ?: return
+        runCatching {
+            val data = org.json.JSONObject(raw)
+            fun restoreSpinner(key: String, view: Spinner) {
+                if (data.has(key)) view.setSelection(data.optInt(key, 0).coerceIn(0, view.adapter.count - 1))
+            }
+            restoreSpinner("ratio", ratioSpinner)
+            restoreSpinner("rotation", rotationSpinner)
+            restoreSpinner("speed", speedSpinner)
+            restoreSpinner("brightness", brightnessSpinner)
+            restoreSpinner("contrast", contrastSpinner)
+            restoreSpinner("introColor", introColorSpinner)
+            restoreSpinner("captionPosition", captionPositionSpinner)
+            restoreSpinner("captionSize", captionSizeSpinner)
+            restoreSpinner("captionColor", captionColorSpinner)
+            restoreSpinner("transition", transitionSpinner)
+            restoreSpinner("originalAudioVolume", originalAudioVolumeSpinner)
+            restoreSpinner("colorPreset", colorPresetSpinner)
+            if (data.has("introTitle")) introTitleInput.setText(data.optString("introTitle"))
+            if (data.has("introSubtitle")) introSubtitleInput.setText(data.optString("introSubtitle"))
+            if (data.has("outroTitle")) outroTitleInput.setText(data.optString("outroTitle"))
+            if (data.has("outroSubtitle")) outroSubtitleInput.setText(data.optString("outroSubtitle"))
+            if (data.has("caption")) captionInput.setText(data.optString("caption"))
+            if (data.has("watermark")) watermarkInput.setText(data.optString("watermark"))
+            audioTracks.clear()
+            val tracks = data.optJSONArray("audioTracks") ?: org.json.JSONArray()
+            for (i in 0 until tracks.length()) {
+                val item = tracks.optJSONObject(i) ?: continue
+                val uriText = item.optString("uri")
+                if (uriText.isBlank()) continue
+                audioTracks.add(AudioTrack(Uri.parse(uriText), item.optString("name", "Audio track"),
+                    item.optInt("gain", 1).coerceIn(0, 7)))
+            }
+            refreshAudioTracks()
+        }.onFailure { setStatus("Saved editor settings restore হয়নি: " + (it.message ?: "settings error")) }
+    }
+
     private fun previewClip(index: Int) {
         val clip = clips.getOrNull(index) ?: return
-        val item = MediaItem.Builder()
-            .setUri(clip.uri)
-            .setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder()
-                    .setStartPositionMs(clip.startMs)
-                    .setEndPositionMs(clip.endMs)
-                    .build()
-            )
-            .build()
-        val active = player ?: ExoPlayer.Builder(this).build().also {
-            player = it
-            playerView.player = it
-        }
-        active.setMediaItem(item)
+        val active = ensurePlayer()
+        active.setMediaItem(mediaItemForClip(clip))
         active.prepare()
         active.playWhenReady = true
-        setStatus("Preview: ${clip.name}")
+        setStatus("Single clip preview: ${clip.name}")
+    }
+
+    private fun previewTimeline() {
+        if (clips.isEmpty()) {
+            setStatus("Preview-এর আগে timeline-এ video clip যোগ করুন।")
+            return
+        }
+        val items = clips.map(::mediaItemForClip)
+        val active = ensurePlayer()
+        active.setMediaItems(items)
+        active.prepare()
+        active.playWhenReady = true
+        val duration = clips.sumOf { (it.endMs - it.startMs).coerceAtLeast(0L) }
+        setStatus("Full timeline preview চলছে: ${clips.size}টি clip • ${seconds(duration)} seconds. Music tracks export mix-এ যুক্ত হবে।")
     }
 
     private fun editTrim(index: Int) {
@@ -608,15 +754,14 @@ class TimelineEditorActivity : ComponentActivity() {
         setStatus("Timeline render হচ্ছে — ${editedItems.size}টি clip এক MP4-তে জোড়া হচ্ছে...")
         val mainSequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
         val sequences = mutableListOf(mainSequence)
-        val selectedMusic = musicTrack
-        if (selectedMusic != null) {
-            val musicGain = listOf(0.10f, 0.20f, 0.30f, 0.40f, 0.50f, 0.65f, 0.80f, 1.0f)
-                .getOrElse(musicVolumeSpinner.selectedItemPosition) { 0.20f }
+        val gainLevels = listOf(0.10f, 0.20f, 0.30f, 0.40f, 0.50f, 0.65f, 0.80f, 1.0f)
+        audioTracks.forEach { track ->
+            val musicGain = gainLevels.getOrElse(track.gainIndex) { 0.20f }
             val gainProcessor = GainProcessor(object : GainProcessor.GainProvider {
                 override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float = musicGain
                 override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long = C.TIME_UNSET
             })
-            val musicItem = EditedMediaItem.Builder(MediaItem.fromUri(selectedMusic))
+            val musicItem = EditedMediaItem.Builder(MediaItem.fromUri(track.uri))
                 .setRemoveVideo(true)
                 .setEffects(Effects(listOf(gainProcessor), emptyList()))
                 .build()
@@ -937,6 +1082,19 @@ class TimelineEditorActivity : ComponentActivity() {
             val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
             if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else "Video"
         } ?: "Video"
+    }
+
+    override fun onPause() {
+        persistProjectSettings()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        player?.release()
+        player = null
+        if (::projectStore.isInitialized) projectStore.close()
+        worker.shutdown()
+        super.onDestroy()
     }
 
     private fun seconds(ms: Long): String = (ms / 1000L).toString()
