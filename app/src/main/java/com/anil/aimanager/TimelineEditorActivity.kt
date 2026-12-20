@@ -1288,9 +1288,9 @@ class TimelineEditorActivity : ComponentActivity() {
     }
 
     private fun subtitleBaselineY(): Float = when (captionPositionSpinner.selectedItemPosition) {
-        0 -> 360f
-        1 -> 170f
-        else -> 625f
+        0 -> 625f
+        1 -> 360f
+        else -> 170f
     }
 
     private fun subtitleTextSize(): Float = when (captionSizeSpinner.selectedItemPosition) {
@@ -1351,7 +1351,11 @@ class TimelineEditorActivity : ComponentActivity() {
         }
         if (lines.isEmpty()) lines.add("")
         val lineHeight = paint.textSize * 1.22f
-        val firstBaseline = baselineY - (lines.lastIndex * lineHeight / 2f)
+        val firstBaseline = when (captionPositionSpinner.selectedItemPosition) {
+            0 -> baselineY - (lines.lastIndex * lineHeight)
+            1 -> baselineY - (lines.lastIndex * lineHeight / 2f)
+            else -> 96f
+        }
         val measuredWidth = (lines.maxOfOrNull { paint.measureText(it) } ?: 0f)
             .coerceAtMost(maxTextWidth)
         val boxWidth = (measuredWidth + 52f).coerceAtMost(1_160f)
