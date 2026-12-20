@@ -365,9 +365,31 @@ class MainActivity : ComponentActivity() {
         sourceCard.addView(previewPlayerView)
         page.addView(sourceCard)
 
-        page.addView(button("OPEN PRO TIMELINE EDITOR  •  MULTI-CLIP", Color.rgb(34, 103, 133)) {
-            startActivity(Intent(this, TimelineEditorActivity::class.java))
+        val projectCard = sectionCard("03  PROJECT LIBRARY", "Local project list • timeline changes auto-save")
+        projectCard.addView(button("＋  NEW PROJECT", Color.rgb(0, 155, 119)) {
+            val id = java.util.UUID.randomUUID().toString()
+            startActivity(Intent(this, TimelineEditorActivity::class.java).apply {
+                putExtra("project_id", id)
+                putExtra("project_title", "ANIL Project")
+            })
         })
+        val savedProjects = ProjectStore(applicationContext).recentProjects()
+        if (savedProjects.isEmpty()) {
+            projectCard.addView(label("No saved projects yet. Create a project and import clips.", 11f, Color.rgb(150, 174, 201)))
+        } else {
+            savedProjects.forEach { project ->
+                projectCard.addView(button(
+                    project.title + "  •  " + project.clipCount + " clips",
+                    Color.rgb(31, 49, 73)
+                ) {
+                    startActivity(Intent(this, TimelineEditorActivity::class.java).apply {
+                        putExtra("project_id", project.id)
+                        putExtra("project_title", project.title)
+                    })
+                })
+            }
+        }
+        page.addView(projectCard)
 
         topicInput = edit("").apply { visibility = View.GONE }
         titleInput = edit("").apply { visibility = View.GONE }
@@ -406,27 +428,6 @@ class MainActivity : ComponentActivity() {
         metadataPanel.addView(thumbnailPreview)
         metadataPanel.addView(button("SAVE THUMBNAIL TO GALLERY", Color.rgb(34, 103, 133)) { saveThumbnailToGallery() })
         page.addView(metadataPanel)
-
-        val youtubeCard = sectionCard("04  YOUTUBE STUDIO", "Google account, channel dashboard and private upload")
-        youtubeAccountText = label("●  YouTube not connected", 14f, Color.rgb(255, 204, 130), true)
-        youtubeCard.addView(youtubeAccountText)
-        youtubeCard.addView(button("CONNECT YOUTUBE CHANNEL", Color.rgb(177, 83, 39)) {
-            connectYouTube()
-        })
-        youtubeCard.addView(button("CHECK GOOGLE PLAY SERVICES", Color.rgb(45, 72, 105)) {
-            checkGooglePlayServices()
-        })
-        youtubeCard.addView(button("CHANNEL DASHBOARD  •  LATEST VIDEOS", Color.rgb(34, 103, 133)) {
-            loadYouTubeDashboard()
-        })
-        channelDashboardText = label("Channel dashboard is not loaded yet.", 12f, Color.rgb(190, 202, 220))
-        youtubeCard.addView(channelDashboardText)
-        privacySpinner = makeSpinner(listOf("Private"), 0).apply { visibility = View.GONE }
-        uploadButton = button("UPLOAD EDITED VIDEO  •  PRIVATE", Color.rgb(0, 155, 119)) {
-            uploadToYouTube()
-        }.apply { visibility = View.GONE }
-        youtubeCard.addView(uploadButton)
-        // Publishing integrations are intentionally excluded from this creator/client editor build.
 
         val statusCard = sectionCard("LIVE AI WORKFLOW", "Actual processing state and recent activity")
         statusText = label("Ready — Gemini key test করে video import করুন।", 13f, Color.rgb(140, 231, 188), true)
