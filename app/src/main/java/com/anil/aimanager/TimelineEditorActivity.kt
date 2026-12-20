@@ -491,7 +491,12 @@ class TimelineEditorActivity : ComponentActivity() {
         root.addView(captionColorSpinner)
         root.addView(watermarkInput)
         root.addView(label("TRANSITIONS  /  AUDIO MIX", 12f, Color.rgb(105, 183, 255), true))
-        transitionSpinner = spinner(listOf("No fade", "Fade in + fade out 0.5s", "Fade in + fade out 1.0s", "Fade in + fade out 1.5s"))
+        transitionSpinner = spinner(listOf(
+            "No fade",
+            "Fade between clips + edges 0.5s",
+            "Fade between clips + edges 1.0s",
+            "Fade between clips + edges 1.5s"
+        ))
         originalAudioVolumeSpinner = spinner(listOf("Original audio 0%", "Original audio 25%", "Original audio 50%", "Original audio 75%", "Original audio 100%"), 4)
         root.addView(transitionSpinner)
         root.addView(originalAudioVolumeSpinner)
@@ -1159,14 +1164,16 @@ class TimelineEditorActivity : ComponentActivity() {
         }.coerceAtMost(clipDurationUs / 2L)
         if (fadeUs > 0L) {
             val blackFrame = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
-            if (clipIndex == 0) {
+            // Fade in every clip after the first, and fade out every clip before the last.
+            // This creates a deliberate fade-through-black transition between adjacent clips.
+            if (clipIndex > 0) {
                 overlays.add(AnimatedBitmapOverlay(
                     blackFrame,
                     alphaAt = { timeUs -> (1f - (timeUs / fadeUs.toFloat()).coerceIn(0f, 1f)) },
                     scaleAt = { 1f }, anchorX = 0f, anchorY = 0f
                 ))
             }
-            if (clipIndex == clips.lastIndex) {
+            if (clipIndex < clips.lastIndex) {
                 overlays.add(AnimatedBitmapOverlay(
                     blackFrame,
                     alphaAt = { timeUs -> ((timeUs - (clipDurationUs - fadeUs)) / fadeUs.toFloat()).coerceIn(0f, 1f) },
