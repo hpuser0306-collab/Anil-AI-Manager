@@ -61,6 +61,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.media.MediaMetadataRetriever
 import java.io.File
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -218,8 +220,7 @@ class TimelineEditorActivity : ComponentActivity() {
         setStatus("SRT subtitle import হচ্ছে...")
         worker.execute {
             val result = runCatching {
-                val source = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    ?: error("Subtitle file পড়া যায়নি")
+                val source = readSubtitleSource(uri)
                 SrtSubtitleParser.parse(source)
             }
             runOnUiThread {
@@ -1158,7 +1159,12 @@ class TimelineEditorActivity : ComponentActivity() {
             if (visibleEndMs > visibleStartMs) {
                 val localStartUs = (visibleStartMs - timelineClipStartMs) * 1000L
                 val localEndUs = (visibleEndMs - timelineClipStartMs) * 1000L
-                val subtitleBitmap = textOverlay(cue.text, 625f, 44f, Color.WHITE)
+                val subtitleBitmap = textOverlay(
+                    cue.text,
+                    subtitleBaselineY(),
+                    subtitleTextSize(),
+                    subtitleTextColor()
+                )
                 overlays.add(AnimatedBitmapOverlay(
                     subtitleBitmap,
                     alphaAt = { timeUs ->
@@ -1281,21 +1287,81 @@ class TimelineEditorActivity : ComponentActivity() {
         return Effects(normalizedAudioProcessors(audio), video)
     }
 
+    private fun subtitleBaselineY(): Float = when (captionPositionSpinner.selectedItemPosition) {
+        0 -> 360f
+        1 -> 170f
+        else -> 625f
+    }
+
+    private fun subtitleTextSize(): Float = when (captionSizeSpinner.selectedItemPosition) {
+        0 -> 40f
+        2 -> 70f
+        else -> 54f
+    }
+
+    private fun subtitleTextColor(): Int = when (captionColorSpinner.selectedItemPosition) {
+        1 -> Color.YELLOW
+        2 -> Color.CYAN
+        else -> Color.WHITE
+    }
+
+    private fun readSubtitleSource(uri: Uri): String {
+        val limit = 1_048_576
+        val output = ByteArrayOutputStream()
+        contentResolver.openInputStream(uri)?.use { input ->
+            val buffer = ByteArray(8_192)
+            var total = 0
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                require(total <= limit) { "SRT file 1 MB-এর বেশি হতে পারবে না" }
+                output.write(buffer, 0, count)
+            }
+        } ?: error("Subtitle file পড়া যায়নি")
+        return String(output.toByteArray(), StandardCharsets.UTF_8)
+    }
+
     private fun textOverlay(text: String, baselineY: Float, textSize: Float, textColor: Int): Bitmap {
         val bitmap = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = textColor
-            this.textSize = textSize
+            this.textSize = textSize.coerceIn(28f, 72f)
             textAlign = Paint.Align.CENTER
             typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
             setShadowLayer(5f, 2f, 2f, Color.BLACK)
         }
-        val width = (paint.measureText(text.take(48)) + 72f).coerceAtMost(1160f)
-        val top = baselineY - textSize - 28f
-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(170, 0, 0, 0) }
-        canvas.drawRoundRect(640f - width / 2f, top, 640f + width / 2f, baselineY + 24f, 22f, 22f, bg)
-        canvas.drawText(text.take(48), 640f, baselineY, paint)
+        val maxTextWidth = 1_080f
+        val lines = mutableListOf<String>()
+        text.replace("\r", "").split('\n').forEach { sourceLine ->
+            var remaining = sourceLine.trim()
+            if (remaining.isEmpty() && lines.size < 9) lines.add("")
+            while (remaining.isNotEmpty() && lines.size < 9) {
+                val fit = paint.breakText(remaining, true, maxTextWidth, null)
+                    .coerceIn(1, remaining.length)
+                var count = fit
+                if (fit < remaining.length) {
+                    val space = remaining.lastIndexOf(' ', fit - 1)
+                    if (space > 0) count = space
+                }
+                lines.add(remaining.substring(0, count).trim())
+                remaining = remaining.substring(count).trimStart()
+            }
+        }
+        if (lines.isEmpty()) lines.add("")
+        val lineHeight = paint.textSize * 1.22f
+        val firstBaseline = baselineY - (lines.lastIndex * lineHeight / 2f)
+        val measuredWidth = (lines.maxOfOrNull { paint.measureText(it) } ?: 0f)
+            .coerceAtMost(maxTextWidth)
+        val boxWidth = (measuredWidth + 52f).coerceAtMost(1_160f)
+        val boxTop = firstBaseline - paint.textSize - 22f
+        val boxBottom = firstBaseline + (lines.lastIndex * lineHeight) + 18f
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(178, 0, 0, 0) }
+        canvas.drawRoundRect(640f - boxWidth / 2f, boxTop, 640f + boxWidth / 2f, boxBottom, 22f, 22f, bg)
+        lines.forEachIndexed { index, line ->
+            canvas.drawText(line, 640f, firstBaseline + index * lineHeight, paint)
+        }
         return bitmap
     }
 
