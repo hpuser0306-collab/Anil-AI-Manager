@@ -438,13 +438,27 @@ class TimelineEditorActivity : ComponentActivity() {
                     var thumbnail: Bitmap? = null
                     try {
                         retriever.setDataSource(this, uri)
-                        val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                        if (frame != null) {
-                            val scale = minOf(1f, 360f / frame.width.coerceAtLeast(1))
-                            thumbnail = if (scale < 1f) Bitmap.createScaledBitmap(
-                                frame, (frame.width * scale).toInt().coerceAtLeast(1),
-                                (frame.height * scale).toInt().coerceAtLeast(1), true
-                            ).also { if (it !== frame) frame.recycle() } else frame
+                        thumbnail = try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                retriever.getScaledFrameAtTime(
+                                    0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 360, 360
+                                )
+                            } else {
+                                val frame = retriever.getFrameAtTime(
+                                    0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                                )
+                                if (frame == null) null else {
+                                    val scale = minOf(1f, 360f / frame.width.coerceAtLeast(1))
+                                    if (scale < 1f) Bitmap.createScaledBitmap(
+                                        frame, (frame.width * scale).toInt().coerceAtLeast(1),
+                                        (frame.height * scale).toInt().coerceAtLeast(1), true
+                                    ).also { if (it !== frame) frame.recycle() } else frame
+                                }
+                            }
+                        } catch (_: Exception) {
+                            null
+                        } catch (_: OutOfMemoryError) {
+                            null
                         }
                     } finally { retriever.release() }
                     Clip(
