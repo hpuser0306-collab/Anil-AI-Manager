@@ -33,6 +33,9 @@ import androidx.media3.common.OverlaySettings
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.audio.GainProcessor
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
+import androidx.media3.common.audio.ToInt16PcmAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Brightness
@@ -971,7 +974,7 @@ class TimelineEditorActivity : ComponentActivity() {
             })
             val musicItem = EditedMediaItem.Builder(MediaItem.fromUri(track.uri))
                 .setRemoveVideo(true)
-                .setEffects(Effects(listOf(gainProcessor), emptyList()))
+                .setEffects(Effects(normalizedAudioProcessors(listOf(gainProcessor)), emptyList()))
                 .build()
             val musicSequence = EditedMediaItemSequence.withAudioFrom(listOf(musicItem))
                 .buildUpon()
@@ -1027,6 +1030,18 @@ class TimelineEditorActivity : ComponentActivity() {
             output.delete()
             setStatus("Export শুরু হয়নি: ${e.message ?: "একবার আবার চেষ্টা করুন"}")
         }
+    }
+
+    private fun normalizedAudioProcessors(
+        additional: List<androidx.media3.common.audio.AudioProcessor> = emptyList()
+    ): List<androidx.media3.common.audio.AudioProcessor> {
+        val channelMixer = ChannelMixingAudioProcessor()
+        for (inputChannels in 1..6) {
+            channelMixer.putChannelMixingMatrix(
+                ChannelMixingMatrix.createForConstantPower(inputChannels, 2)
+            )
+        }
+        return listOf(ToInt16PcmAudioProcessor(), channelMixer) + additional
     }
 
     private fun buildEffects(clipIndex: Int, clip: Clip): Effects {
@@ -1179,7 +1194,7 @@ class TimelineEditorActivity : ComponentActivity() {
             audio.add(effects.first)
             video.add(effects.second)
         }
-        return Effects(audio, video)
+        return Effects(normalizedAudioProcessors(audio), video)
     }
 
     private fun textOverlay(text: String, baselineY: Float, textSize: Float, textColor: Int): Bitmap {
