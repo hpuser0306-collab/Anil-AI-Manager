@@ -4,6 +4,8 @@ import android.content.ContentValues
 import android.content.ClipData
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
@@ -17,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.ImageView
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -142,6 +145,16 @@ class TimelineEditorActivity : ComponentActivity() {
     private lateinit var timelineStrip: LinearLayout
     private lateinit var statusView: TextView
     private lateinit var playerView: PlayerView
+    private lateinit var timelineSeekBar: SeekBar
+    private lateinit var timelineTimeLabel: TextView
+    private var previewingFullTimeline = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val playheadTicker = object : Runnable {
+        override fun run() {
+            updateTimelinePlayhead()
+            mainHandler.postDelayed(this, 200L)
+        }
+    }
     private lateinit var ratioSpinner: Spinner
     private lateinit var rotationSpinner: Spinner
     private lateinit var speedSpinner: Spinner
@@ -345,6 +358,23 @@ class TimelineEditorActivity : ComponentActivity() {
             ).apply { topMargin = 12; bottomMargin = 12 }
         }
         root.addView(playerView)
+        timelineTimeLabel = label("PLAYHEAD  00:00.000 / 00:00.000", 11f, Color.rgb(155, 199, 237), true)
+        root.addView(timelineTimeLabel)
+        timelineSeekBar = SeekBar(this).apply {
+            max = 1
+            progress = 0
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    if (previewingFullTimeline) seekTimelineTo(progress.toLong())
+                    else player?.seekTo(progress.toLong())
+                    updateTimelinePlayhead()
+                }
+            })
+        }
+        root.addView(timelineSeekBar)
 
         root.addView(actionButton("＋  একসঙ্গে একাধিক ভিডিও যোগ করুন", Color.rgb(0, 145, 112)) {
             videoPicker.launch(arrayOf("video/*"))
@@ -554,6 +584,49 @@ class TimelineEditorActivity : ComponentActivity() {
         playerView.player = it
     }
 
+    private fun totalTimelineDurationMs(): Long =
+        clips.sumOf { (it.endMs - it.startMs).coerceAtLeast(0L) }
+
+    private fun seekTimelineTo(targetMs: Long) {
+        val active = player ?: return
+        if (clips.isEmpty()) return
+        val target = targetMs.coerceIn(0L, totalTimelineDurationMs())
+        var offset = target
+        clips.forEachIndexed { index, clip ->
+            val length = (clip.endMs - clip.startMs).coerceAtLeast(0L)
+            if (offset < length || index == clips.lastIndex) {
+                active.seekTo(index, offset.coerceIn(0L, length))
+                return
+            }
+            offset -= length
+        }
+    }
+
+    private fun updateTimelinePlayhead() {
+        if (!::timelineSeekBar.isInitialized || !::timelineTimeLabel.isInitialized) return
+        val active = player
+        val total = if (previewingFullTimeline) totalTimelineDurationMs()
+            else clips.getOrNull(active?.currentMediaItemIndex ?: -1)?.let { it.endMs - it.startMs } ?: 0L
+        val position = if (active == null) 0L else if (previewingFullTimeline) {
+            val currentIndex = active.currentMediaItemIndex
+            val preceding = clips.take(currentIndex.coerceAtLeast(0)).sumOf { (it.endMs - it.startMs).coerceAtLeast(0L) }
+            preceding + active.currentPosition.coerceAtLeast(0L)
+        } else active.currentPosition.coerceAtLeast(0L)
+        val safeTotal = total.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        timelineSeekBar.max = safeTotal.coerceAtLeast(1)
+        timelineSeekBar.progress = position.coerceIn(0L, safeTotal.toLong()).toInt()
+        timelineTimeLabel.text = "PLAYHEAD  ${TimelineTime.formatMillis(position)} / ${TimelineTime.formatMillis(total)}"
+    }
+
+    private fun startPlayheadTicker() {
+        mainHandler.removeCallbacks(playheadTicker)
+        mainHandler.post(playheadTicker)
+    }
+
+    private fun stopPlayheadTicker() {
+        mainHandler.removeCallbacks(playheadTicker)
+    }
+
 
     private fun refreshAudioTracks() {
         if (!::audioTrackList.isInitialized) return
@@ -681,10 +754,13 @@ class TimelineEditorActivity : ComponentActivity() {
     private fun previewClip(index: Int) {
         val clip = clips.getOrNull(index) ?: return
         val active = ensurePlayer()
+        previewingFullTimeline = false
         active.setMediaItem(mediaItemForClip(clip))
         active.prepare()
         active.playWhenReady = true
+        timelineSeekBar.max = (clip.endMs - clip.startMs).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
         setStatus("Single clip preview: ${clip.name}")
+        updateTimelinePlayhead()
     }
 
     private fun previewTimeline() {
@@ -694,11 +770,14 @@ class TimelineEditorActivity : ComponentActivity() {
         }
         val items = clips.map(::mediaItemForClip)
         val active = ensurePlayer()
+        previewingFullTimeline = true
         active.setMediaItems(items)
         active.prepare()
         active.playWhenReady = true
-        val duration = clips.sumOf { (it.endMs - it.startMs).coerceAtLeast(0L) }
+        val duration = totalTimelineDurationMs()
+        timelineSeekBar.max = duration.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
         setStatus("Full timeline preview চলছে: ${clips.size}টি clip • ${seconds(duration)} seconds. Music tracks export mix-এ যুক্ত হবে।")
+        updateTimelinePlayhead()
     }
 
     private fun editTrim(index: Int) {
@@ -1100,11 +1179,6 @@ class TimelineEditorActivity : ComponentActivity() {
         } ?: "Video"
     }
 
-    override fun onPause() {
-        persistProjectSettings()
-        super.onPause()
-    }
-
     private fun seconds(ms: Long): String = TimelineTime.formatMillis(ms)
 
     private fun spinner(items: List<String>, selected: Int = 0): Spinner =
@@ -1174,6 +1248,17 @@ class TimelineEditorActivity : ComponentActivity() {
         runOnUiThread {
             if (::statusView.isInitialized) statusView.text = message
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        startPlayheadTicker()
+    }
+
+    override fun onPause() {
+        stopPlayheadTicker()
+        persistProjectSettings()
+        super.onPause()
     }
 
     override fun onDestroy() {
