@@ -151,6 +151,7 @@ class TimelineEditorActivity : ComponentActivity() {
         var analyzing: Boolean = false
     )
     private val audioTracks = mutableListOf<AudioTrack>()
+    private val subtitleCues = mutableListOf<SubtitleCue>()
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var clipList: LinearLayout
     private lateinit var timelineStrip: LinearLayout
@@ -202,6 +203,36 @@ class TimelineEditorActivity : ComponentActivity() {
                 exportProgressLabel.text = "RENDERING  ${holder.progress.coerceIn(0, 100)}%"
             }
             mainHandler.postDelayed(this, 500L)
+        }
+    }
+
+    private val subtitlePicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        try {
+            contentResolver.takePersistableUriPermission(
+                uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: Exception) { }
+        setStatus("SRT subtitle import হচ্ছে...")
+        worker.execute {
+            val result = runCatching {
+                val source = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Subtitle file পড়া যায়নি")
+                SrtSubtitleParser.parse(source)
+            }
+            runOnUiThread {
+                result.onSuccess { cues ->
+                    subtitleCues.clear()
+                    subtitleCues.addAll(cues)
+                    persistProjectSettings()
+                    setStatus(if (cues.isEmpty()) "SRT-তে valid subtitle cue পাওয়া যায়নি।"
+                        else "${cues.size}টি timed subtitle cue import হয়েছে। Export-এ sync হবে।")
+                }.onFailure { error ->
+                    setStatus("SRT import failed: ${error.message ?: "file format ভুল"}")
+                }
+            }
         }
     }
 
@@ -486,6 +517,9 @@ class TimelineEditorActivity : ComponentActivity() {
         captionColorSpinner = spinner(listOf("White", "Yellow", "Cyan"))
         watermarkInput = edit("Watermark (optional)").apply { setText("Anil Roy 0.2") }
         root.addView(captionInput)
+        root.addView(actionButton("IMPORT SRT SUBTITLES", Color.rgb(75, 103, 153)) {
+            subtitlePicker.launch(arrayOf("application/x-subrip", "text/plain", "application/octet-stream"))
+        })
         root.addView(captionPositionSpinner)
         root.addView(captionSizeSpinner)
         root.addView(captionColorSpinner)
@@ -780,6 +814,14 @@ class TimelineEditorActivity : ComponentActivity() {
             if (::outroSubtitleInput.isInitialized) data.put("outroSubtitle", outroSubtitleInput.text.toString())
             if (::captionInput.isInitialized) data.put("caption", captionInput.text.toString())
             if (::watermarkInput.isInitialized) data.put("watermark", watermarkInput.text.toString())
+            val subtitles = org.json.JSONArray()
+            subtitleCues.forEach { cue ->
+                subtitles.put(org.json.JSONObject()
+                    .put("start", cue.startMs)
+                    .put("end", cue.endMs)
+                    .put("text", cue.text))
+            }
+            data.put("subtitleCues", subtitles)
             val tracks = org.json.JSONArray()
             audioTracks.forEach { track ->
                 tracks.put(org.json.JSONObject()
@@ -819,6 +861,19 @@ class TimelineEditorActivity : ComponentActivity() {
             if (data.has("outroSubtitle")) outroSubtitleInput.setText(data.optString("outroSubtitle"))
             if (data.has("caption")) captionInput.setText(data.optString("caption"))
             if (data.has("watermark")) watermarkInput.setText(data.optString("watermark"))
+            subtitleCues.clear()
+            val savedSubtitles = data.optJSONArray("subtitleCues")
+            if (savedSubtitles != null) {
+                for (i in 0 until savedSubtitles.length()) {
+                    val cue = savedSubtitles.optJSONObject(i) ?: continue
+                    val start = cue.optLong("start", -1L)
+                    val end = cue.optLong("end", -1L)
+                    val text = cue.optString("text", "").trim()
+                    if (start >= 0L && end > start && text.isNotBlank()) {
+                        subtitleCues.add(SubtitleCue(start, end, text.take(500)))
+                    }
+                }
+            }
             audioTracks.clear()
             val tracks = data.optJSONArray("audioTracks") ?: org.json.JSONArray()
             for (i in 0 until tracks.length()) {
@@ -1094,6 +1149,28 @@ class TimelineEditorActivity : ComponentActivity() {
                 textOverlay(caption, captionY, captionSize, captionColor)
             ))
         }
+        val timelineClipStartMs = clips.take(clipIndex)
+            .sumOf { (it.endMs - it.startMs).coerceAtLeast(0L) }
+        val timelineClipEndMs = timelineClipStartMs + (clip.endMs - clip.startMs).coerceAtLeast(0L)
+        subtitleCues.forEach { cue ->
+            val visibleStartMs = maxOf(cue.startMs, timelineClipStartMs)
+            val visibleEndMs = minOf(cue.endMs, timelineClipEndMs)
+            if (visibleEndMs > visibleStartMs) {
+                val localStartUs = (visibleStartMs - timelineClipStartMs) * 1000L
+                val localEndUs = (visibleEndMs - timelineClipStartMs) * 1000L
+                val subtitleBitmap = textOverlay(cue.text, 625f, 44f, Color.WHITE)
+                overlays.add(AnimatedBitmapOverlay(
+                    subtitleBitmap,
+                    alphaAt = { timeUs ->
+                        if (timeUs in localStartUs..localEndUs) 1f else 0f
+                    },
+                    scaleAt = { 1f },
+                    anchorX = 0f,
+                    anchorY = 0f
+                ))
+            }
+        }
+
         val watermark = watermarkInput.text.toString().trim()
         if (watermark.isNotBlank()) {
             overlays.add(BitmapOverlay.createStaticBitmapOverlay(watermarkOverlay(watermark)))
