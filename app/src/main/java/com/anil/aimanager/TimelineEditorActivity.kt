@@ -728,7 +728,7 @@ class TimelineEditorActivity : ComponentActivity() {
     }
 
     private fun analyzeAudioWaveforms(tracks: List<AudioTrack>) {
-        val pending = tracks.filter { it.waveform.isEmpty() && !it.analyzing }
+        val pending = tracks.filter { it.waveform.isEmpty() }
         if (pending.isEmpty()) return
         pending.forEach { it.analyzing = true }
         refreshAudioTracks()
