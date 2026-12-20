@@ -68,6 +68,9 @@ class TimelineEditorActivity : ComponentActivity() {
     )
 
     private val clips = mutableListOf<Clip>()
+    private lateinit var projectStore: ProjectStore
+    private lateinit var projectId: String
+    private var projectTitle: String = "Untitled project"
     private var musicTrack: Uri? = null
     private var musicTrackName: String = ""
     private val worker = Executors.newSingleThreadExecutor()
@@ -184,7 +187,66 @@ class TimelineEditorActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        projectStore = ProjectStore(applicationContext)
+        val prefs = getSharedPreferences("anil_timeline_projects", MODE_PRIVATE)
+        projectId = intent.getStringExtra("project_id")
+            ?: prefs.getString("active_project_id", null)
+            ?: java.util.UUID.randomUUID().toString()
+        projectTitle = intent.getStringExtra("project_title") ?: "ANIL Project"
+        prefs.edit().putString("active_project_id", projectId).apply()
         buildScreen()
+        restoreProjectClips()
+    }
+
+    private fun persistTimeline() {
+        if (!::projectStore.isInitialized || !::projectId.isInitialized) return
+        val snapshot = clips.mapIndexed { index, clip ->
+            SavedClip(
+                clip.uri.toString(), clip.name, clip.durationMs,
+                clip.startMs, clip.endMs, index
+            )
+        }
+        runCatching { projectStore.saveProject(projectId, projectTitle, snapshot) }
+            .onFailure { setStatus("Project autosave failed: " + (it.message ?: "storage error")) }
+    }
+
+    private fun restoreProjectClips() {
+        worker.execute {
+            val saved = runCatching { projectStore.clips(projectId) }.getOrDefault(emptyList())
+            val restored = saved.mapNotNull { item ->
+                try {
+                    val uri = Uri.parse(item.uri)
+                    val retriever = MediaMetadataRetriever()
+                    var thumbnail: Bitmap? = null
+                    try {
+                        retriever.setDataSource(this, uri)
+                        val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        if (frame != null) {
+                            val scale = minOf(1f, 360f / frame.width.coerceAtLeast(1))
+                            thumbnail = if (scale < 1f) Bitmap.createScaledBitmap(
+                                frame, (frame.width * scale).toInt().coerceAtLeast(1),
+                                (frame.height * scale).toInt().coerceAtLeast(1), true
+                            ).also { if (it !== frame) frame.recycle() } else frame
+                        }
+                    } finally { retriever.release() }
+                    Clip(
+                        uri, item.name, item.durationMs,
+                        item.startMs.coerceIn(0L, item.durationMs),
+                        item.endMs.coerceIn(item.startMs, item.durationMs),
+                        thumbnail
+                    )
+                } catch (_: Exception) { null }
+            }
+            runOnUiThread {
+                if (clips.isEmpty() && restored.isNotEmpty()) {
+                    clips.addAll(restored)
+                    refreshTimeline()
+                    setStatus(restored.size.toString() + "টি saved clip project থেকে restore হয়েছে।")
+                } else if (restored.isEmpty()) {
+                    setStatus("New project ready. Import video to begin.")
+                }
+            }
+        }
     }
 
     private fun buildScreen() {
@@ -317,6 +379,7 @@ class TimelineEditorActivity : ComponentActivity() {
         if (clips.isEmpty()) {
             clipList.addView(label("এখনো কোনো clip যোগ করা হয়নি।", 13f, Color.LTGRAY))
             timelineStrip.addView(label("Import করা clip-এর frame এখানে visual timeline-এ দেখাবে।", 11f, Color.LTGRAY))
+            persistTimeline()
             return
         }
         clips.forEachIndexed { index, clip ->
@@ -378,6 +441,7 @@ class TimelineEditorActivity : ComponentActivity() {
             card.addView(actions)
             clipList.addView(card)
         }
+        persistTimeline()
     }
 
     private fun previewClip(index: Int) {
