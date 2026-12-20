@@ -146,3 +146,14 @@ This build is a creator/client editing app foundation, not yet a finished Play S
 - Validates an exported MP4 by reopening it and checking its duration and video dimensions before the Gallery-save stage is marked complete.
 - Added a real source-frame thumbnail strip for imported timeline clips; tapping a thumbnail previews that clip.
 - This is still an incremental product foundation. It does not yet implement Room project persistence, a true independent multi-track compositor, a frame-accurate scrubber, WorkManager-based recovery, beat detection/synchronization, AI-selected music, dialogue ducking, stabilization, chroma key or subject-aware background removal. Device testing on the Motorola G85 remains necessary.
+
+
+## v0.16.0 — Local project library and recovery foundation
+
+- Added a local SQLite project store for project metadata and ordered clip edit ranges. Source media remains in its original location; the app stores URI references and edit metadata.
+- Timeline snapshots are saved when the clip list changes and restored when the same project is reopened, provided Android's persisted URI permission is still available.
+- Added a dashboard project library with New Project and recent-project reopening.
+- Removed the YouTube connection, channel dashboard and publishing controls from the visible creator/client editor dashboard.
+- Added Robolectric unit tests for project save/restore and replacement of clip snapshots. CI now runs testDebugUnitTest before APK packaging.
+- Version: versionCode 23 / versionName 0.16.0.
+- Remaining commercial-grade work: robust project backup/export, multi-track compositing and waveform rendering, frame-accurate playback/scrubbing, WorkManager-backed render recovery, actual audio beat detection/ducking, licensed music asset management, expanded effects, accessibility and real-device QA. This version is not yet a Play Store-ready commercial release.
