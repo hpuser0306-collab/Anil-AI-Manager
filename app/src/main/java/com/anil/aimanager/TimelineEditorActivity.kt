@@ -1105,14 +1105,6 @@ class TimelineEditorActivity : ComponentActivity() {
         super.onPause()
     }
 
-    override fun onDestroy() {
-        player?.release()
-        player = null
-        if (::projectStore.isInitialized) projectStore.close()
-        worker.shutdown()
-        super.onDestroy()
-    }
-
     private fun seconds(ms: Long): String = TimelineTime.formatMillis(ms)
 
     private fun spinner(items: List<String>, selected: Int = 0): Spinner =
@@ -1185,9 +1177,10 @@ class TimelineEditorActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        playerView.player = null
+        if (::playerView.isInitialized) playerView.player = null
         player?.release()
         player = null
+        if (::projectStore.isInitialized) projectStore.close()
         worker.shutdown()
         super.onDestroy()
     }
