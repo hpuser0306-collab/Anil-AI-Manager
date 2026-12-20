@@ -345,28 +345,44 @@ class TimelineEditorActivity : ComponentActivity() {
                         duration = retriever.extractMetadata(
                             MediaMetadataRetriever.METADATA_KEY_DURATION
                         )?.toLongOrNull() ?: 0L
-                        val sourceFrame = retriever.getFrameAtTime(
-                            0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                        )
-                        if (sourceFrame != null) {
-                            val scale = minOf(1f, 360f / sourceFrame.width.coerceAtLeast(1))
-                            thumbnail = if (scale < 1f) {
-                                Bitmap.createScaledBitmap(
-                                    sourceFrame,
-                                    (sourceFrame.width * scale).toInt().coerceAtLeast(1),
-                                    (sourceFrame.height * scale).toInt().coerceAtLeast(1),
-                                    true
-                                ).also { scaled ->
-                                    if (scaled !== sourceFrame) sourceFrame.recycle()
+                        // Never decode a full-resolution 4K/8K frame just to draw a
+                        // small timeline thumbnail. This avoids large transient bitmap
+                        // allocations that can crash mid-range phones during import.
+                        thumbnail = try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                retriever.getScaledFrameAtTime(
+                                    0L,
+                                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                    360,
+                                    360
+                                )
+                            } else {
+                                val frame = retriever.getFrameAtTime(
+                                    0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                                )
+                                if (frame == null) null else {
+                                    val scale = minOf(1f, 360f / frame.width.coerceAtLeast(1))
+                                    if (scale < 1f) {
+                                        Bitmap.createScaledBitmap(
+                                            frame,
+                                            (frame.width * scale).toInt().coerceAtLeast(1),
+                                            (frame.height * scale).toInt().coerceAtLeast(1),
+                                            true
+                                        ).also { if (it !== frame) frame.recycle() }
+                                    } else frame
                                 }
-                            } else sourceFrame
+                            }
+                        } catch (_: Exception) {
+                            null // Thumbnail failure must not discard an otherwise valid clip.
+                        } catch (_: OutOfMemoryError) {
+                            null
                         }
                     } finally {
                         retriever.release()
                     }
                     if (duration <= 0L) null else Clip(
                         uri = uri,
-                        name = displayName(uri),
+                        name = runCatching { displayName(uri) }.getOrDefault("Video"),
                         durationMs = duration,
                         thumbnail = thumbnail
                     )
