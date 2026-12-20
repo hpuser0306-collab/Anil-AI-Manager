@@ -157,3 +157,14 @@ This build is a creator/client editing app foundation, not yet a finished Play S
 - Added Robolectric unit tests for project save/restore and replacement of clip snapshots. CI now runs testDebugUnitTest before APK packaging.
 - Version: versionCode 23 / versionName 0.16.0.
 - Remaining commercial-grade work: robust project backup/export, multi-track compositing and waveform rendering, frame-accurate playback/scrubbing, WorkManager-backed render recovery, actual audio beat detection/ducking, licensed music asset management, expanded effects, accessibility and real-device QA. This version is not yet a Play Store-ready commercial release.
+
+## v0.17.0 — Timeline workflow expansion
+
+- Added full sequential timeline playback through the Media3 player, so users can review the assembled clip order rather than previewing only one clip at a time.
+- Added multiple independent audio-only sequences to the export composition. Each selected music/audio track has its own gain selection and is looped to the edited video duration; original clip audio remains controlled separately.
+- Persists editor settings, title/caption/watermark text, audio source URIs and per-track gain selections per project.
+- Added SQLite schema migration so split/duplicated clips may reference the same source URI at different timeline positions.
+- Added a regression test for repeated source URIs in one project.
+- The new full-timeline preview currently previews the video playlist and source clip audio; separate music tracks are mixed during export, not live-previewed yet.
+- This release still does not implement waveform extraction, drag-and-drop track editing, keyframe animation, motion tracking, subject-aware reframing, beat detection, stabilization, chroma key or persistent background export jobs. Those require further implementation and device QA.
+- Incremented Android versionCode to 24 and versionName to 0.17.0.
