@@ -134,6 +134,7 @@ object AudioWaveformAnalyzer {
         val bytesPerFrame = bytesPerSample * channelCount
         if (bytesPerFrame <= 0) return
         val buffer = source.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        buffer.clear()
         val start = info.offset.coerceAtLeast(0)
         val end = (info.offset + info.size).coerceAtMost(buffer.capacity())
         if (end <= start) return
