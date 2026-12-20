@@ -68,6 +68,69 @@ class TimelineEditorActivity : ComponentActivity() {
     )
 
     private val clips = mutableListOf<Clip>()
+    private data class ClipState(
+        val uri: Uri, val name: String, val durationMs: Long,
+        val startMs: Long, val endMs: Long, val thumbnail: Bitmap?
+    )
+    private val undoHistory = ArrayDeque<List<ClipState>>()
+    private val redoHistory = ArrayDeque<List<ClipState>>()
+    private val historyLimit = 40
+
+    private fun captureClipState(): List<ClipState> = clips.map {
+        ClipState(it.uri, it.name, it.durationMs, it.startMs, it.endMs, it.thumbnail)
+    }
+
+    private fun recordHistory() {
+        undoHistory.addLast(captureClipState())
+        while (undoHistory.size > historyLimit) undoHistory.removeFirst()
+        redoHistory.clear()
+    }
+
+    private fun restoreClipState(state: List<ClipState>) {
+        clips.clear()
+        state.forEach { clips.add(Clip(it.uri, it.name, it.durationMs, it.startMs, it.endMs, it.thumbnail)) }
+        refreshTimeline()
+    }
+
+    private fun undoEdit() {
+        if (undoHistory.isEmpty()) { setStatus("Undo করার মতো edit নেই।"); return }
+        redoHistory.addLast(captureClipState())
+        restoreClipState(undoHistory.removeLast())
+        setStatus("সর্বশেষ timeline edit Undo হয়েছে।")
+    }
+
+    private fun redoEdit() {
+        if (redoHistory.isEmpty()) { setStatus("Redo করার মতো edit নেই।"); return }
+        undoHistory.addLast(captureClipState())
+        restoreClipState(redoHistory.removeLast())
+        setStatus("Timeline edit Redo হয়েছে।")
+    }
+
+    private fun splitClip(index: Int) {
+        val clip = clips.getOrNull(index) ?: return
+        val midpoint = clip.startMs + (clip.endMs - clip.startMs) / 2L
+        if (midpoint - clip.startMs < 500L || clip.endMs - midpoint < 500L) {
+            setStatus("Split করতে clip-এর দুই পাশে অন্তত 0.5 সেকেন্ড থাকতে হবে।")
+            return
+        }
+        recordHistory()
+        val second = Clip(clip.uri, clip.name + " (Split 2)", clip.durationMs, midpoint, clip.endMs, clip.thumbnail)
+        clip.endMs = midpoint
+        clips.add(index + 1, second)
+        refreshTimeline()
+        setStatus("Clip দুই ভাগে Split হয়েছে।")
+    }
+
+    private fun duplicateClip(index: Int) {
+        val clip = clips.getOrNull(index) ?: return
+        recordHistory()
+        clips.add(index + 1, Clip(
+            clip.uri, clip.name + " (Copy)", clip.durationMs,
+            clip.startMs, clip.endMs, clip.thumbnail
+        ))
+        refreshTimeline()
+        setStatus("Clip duplicate হয়েছে।")
+    }
     private lateinit var projectStore: ProjectStore
     private lateinit var projectId: String
     private var projectTitle: String = "Untitled project"
@@ -175,6 +238,7 @@ class TimelineEditorActivity : ComponentActivity() {
                 }
             }
             runOnUiThread {
+                if (imported.isNotEmpty()) recordHistory()
                 clips.addAll(imported)
                 refreshTimeline()
                 setStatus(
@@ -298,10 +362,17 @@ class TimelineEditorActivity : ComponentActivity() {
             setPadding(10, 8, 10, 8)
         }
         root.addView(clipList)
-
+        val historyActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        historyActions.addView(actionButton("↶ UNDO", Color.rgb(57, 78, 112)) { undoEdit() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 5 })
+        historyActions.addView(actionButton("↷ REDO", Color.rgb(57, 78, 112)) { redoEdit() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 5 })
+        root.addView(historyActions)
         root.addView(label("AUDIO TRACK  /  BACKGROUND MUSIC", 12f, Color.rgb(105, 183, 255), true))
         musicStatusView = label("BGM TRACK: None selected", 12f, Color.rgb(155, 199, 237))
         root.addView(musicStatusView)
+        root.addView(label("AUDIO LANE  /  separate background track", 10f, Color.rgb(190, 170, 255), true))
+        root.addView(label("BGM waveform preview is not available yet; selected audio is mixed during export.", 10f, Color.LTGRAY))
         root.addView(actionButton("♫  ADD BACKGROUND MUSIC  •  AUDIO FILE", Color.rgb(77, 91, 160)) {
             audioPicker.launch(arrayOf("audio/*"))
         })
@@ -431,9 +502,12 @@ class TimelineEditorActivity : ComponentActivity() {
             val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             actions.addView(smallButton("Preview", index) { previewClip(index) })
             actions.addView(smallButton("Trim", index) { editTrim(index) })
+            actions.addView(smallButton("Split", index) { splitClip(index) })
+            actions.addView(smallButton("Copy", index) { duplicateClip(index) })
             actions.addView(smallButton("↑", index, enabled = index > 0) { moveClip(index, index - 1) })
             actions.addView(smallButton("↓", index, enabled = index < clips.lastIndex) { moveClip(index, index + 1) })
             actions.addView(smallButton("Remove", index) {
+                recordHistory()
                 clips.removeAt(index)
                 refreshTimeline()
                 setStatus("Clip remove হয়েছে।")
@@ -486,6 +560,7 @@ class TimelineEditorActivity : ComponentActivity() {
                 if (start < 0L || end > clip.durationMs || end <= start) {
                     setStatus("Trim range ভুল। 0 থেকে ${seconds(clip.durationMs)} সেকেন্ডের মধ্যে দিন।")
                 } else {
+                    recordHistory()
                     clip.startMs = start
                     clip.endMs = end
                     refreshTimeline()
@@ -497,6 +572,7 @@ class TimelineEditorActivity : ComponentActivity() {
 
     private fun moveClip(from: Int, to: Int) {
         if (from !in clips.indices || to !in clips.indices) return
+        recordHistory()
         val item = clips.removeAt(from)
         clips.add(to, item)
         refreshTimeline()
