@@ -60,9 +60,9 @@ class ProjectStoreTest {
     fun upgradesLegacyUriPrimaryKeySchemaAndPreservesExistingClips() {
         val context = RuntimeEnvironment.getApplication()
         context.deleteDatabase("anil_studio_projects.db")
-        val legacyDb = SQLiteDatabase.openOrCreateDatabase(
-            context.getDatabasePath("anil_studio_projects.db"), null
-        )
+        val databaseFile = context.getDatabasePath("anil_studio_projects.db")
+        databaseFile.parentFile?.mkdirs()
+        val legacyDb = SQLiteDatabase.openOrCreateDatabase(databaseFile, null)
         legacyDb.execSQL("""CREATE TABLE projects (
             id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, updated_at INTEGER NOT NULL
         )""")
