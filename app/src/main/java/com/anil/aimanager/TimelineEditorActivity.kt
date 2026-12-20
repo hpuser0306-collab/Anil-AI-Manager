@@ -598,6 +598,22 @@ class TimelineEditorActivity : ComponentActivity() {
         root.addView(actionButton("APPLY IMAGE LAYER TIMING", Color.rgb(64, 92, 145)) {
             applyImageOverlayTiming()
         })
+        root.addView(actionButton("REMOVE IMAGE OVERLAY", Color.rgb(120, 62, 70)) {
+            if (exporting) {
+                setStatus("Export চলাকালে image layer পরিবর্তন করা যাবে না।")
+            } else {
+                overlayImageBitmap?.recycle()
+                overlayImageBitmap = null
+                overlayImageUri = null
+                overlayImageStartMs = 0L
+                overlayImageEndMs = -1L
+                overlayImageStatus.text = "কোনো image overlay যোগ করা হয়নি।"
+                overlayImageStartInput.setText("0")
+                overlayImageEndInput.setText("")
+                persistProjectSettings()
+                setStatus("Image overlay remove হয়েছে।")
+            }
+        })
 
         root.addView(label("TRANSITIONS  /  AUDIO MIX", 12f, Color.rgb(105, 183, 255), true))
         transitionSpinner = spinner(listOf(
@@ -1123,6 +1139,8 @@ class TimelineEditorActivity : ComponentActivity() {
             setStatus("Export-এর আগে ভিডিও যোগ করুন।")
             return
         }
+        transientOverlayBitmaps.forEach { bitmap -> if (!bitmap.isRecycled) bitmap.recycle() }
+        transientOverlayBitmaps.clear()
         val editedItems = try {
             clips.mapIndexed { clipIndex, clip ->
                 val mediaItem = MediaItem.Builder()
@@ -1139,6 +1157,8 @@ class TimelineEditorActivity : ComponentActivity() {
                     .build()
             }
         } catch (e: Exception) {
+            transientOverlayBitmaps.forEach { bitmap -> if (!bitmap.isRecycled) bitmap.recycle() }
+            transientOverlayBitmaps.clear()
             setStatus("Edit settings apply হয়নি: ${e.message ?: "settings পরীক্ষা করুন"}")
             return
         }
