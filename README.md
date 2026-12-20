@@ -30,7 +30,7 @@ Native Android app (Kotlin), package: `com.anil.aimanager`.
 ## Important limits
 
 - Gemini video analysis depends on model availability, video format/size, quotas and network conditions.
-- The Timeline Editor supports ordered video clips, trim/split/duplicate/reorder, whole-sequence preview and seek, multiple audio-only export sequences with per-track gain, PCM waveform previews for supported audio formats, captions/watermarks, basic color/effect controls and MP4 export. It remains an incremental mobile editor, not a complete desktop-class NLE.
+- The Timeline Editor supports ordered video clips, trim/split/duplicate/reorder, whole-sequence preview and seek, multiple audio-only export sequences with per-track gain, PCM waveform previews for supported audio formats, static captions/watermarks, imported timed SRT subtitles, fade-through-black transitions at clip boundaries, basic color/effect controls and MP4 export. It remains an incremental mobile editor, not a complete desktop-class NLE.
 - Audio waveform decoding is limited to the first two minutes per selected track and depends on the device codec. Music tracks are mixed during export; they are not yet audible in the timeline preview.
 - Trim values are stored in milliseconds. This is finer than whole-second trimming but is not guaranteed frame-accurate on every source frame rate.
 - Export progress and cancel controls are available, but background rendering that survives process death, queue/recovery, keyframe animation, motion tracking, smart subject reframing, beat detection, automatic dialogue ducking, stabilization, chroma key and advanced masks remain incomplete.
@@ -187,3 +187,13 @@ This build is a creator/client editing app foundation, not yet a finished Play S
 - Build CI runs unit tests, packages the debug APK and verifies the APK output.
 - Version: versionCode 25 / versionName 0.18.0.
 - Remaining major work: persistent background/foreground export jobs and recovery, audio-track live preview, full independent video/overlay/text tracks, keyframes, transitions, speech/audio ducking, beat detection, subject tracking/reframing, stabilization, chroma key/masks, render profile controls, accessibility and Motorola G85 real-device performance/thermal testing. This is not yet a Play Store-ready production release.
+
+## v0.19.0 — Timed subtitles and clip-boundary fades
+
+- Import standard SRT subtitle files through the timeline editor.
+- Parse and validate subtitle timestamps, sort cues by start time, preserve multi-line captions and bound cue count/file size.
+- Persist subtitle cues in each project and render cues at their timeline positions, including when a cue crosses a source-clip boundary.
+- Add unit tests for comma/dot millisecond formats, ordering, malformed blocks, and resource limits.
+- Fade-through-black is now applied at every adjacent clip boundary as well as the start/end of the full timeline.
+- Version: versionCode 26 / versionName 0.19.0.
+- Still incomplete: background export that survives process death, real-time audio-track preview, separate independently editable overlay/text/video tracks, per-clip keyframes/speed/volume, motion tracking, smart reframing, beat detection, automatic dialogue ducking, stabilization, chroma key/masks, render-profile controls, accessibility and physical Motorola G85 performance/thermal QA.
