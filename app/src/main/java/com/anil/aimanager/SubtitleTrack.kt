@@ -4,7 +4,7 @@ data class SubtitleCue(val startMs: Long, val endMs: Long, val text: String)
 
 /** Small SRT parser with strict timestamp and duration validation. */
 object SrtSubtitleParser {
-    private val timestamp = Regex("""(\\d{2,}):(\\d{2}):(\\d{2})[,\.](\\d{3})""")
+    private val timestamp = Regex("""(\d{2,}):(\d{2}):(\d{2})[,\.](\d{3})""")
 
     fun parse(source: String, maxCues: Int = 2_000): List<SubtitleCue> {
         require(source.length <= 1_000_000) { "Subtitle file is too large" }
