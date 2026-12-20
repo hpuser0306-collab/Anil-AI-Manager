@@ -42,6 +42,8 @@ import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.Crop
+import androidx.media3.effect.FrameDropEffect
+import androidx.media3.effect.Presentation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.ScaleAndRotateTransformation
@@ -53,6 +55,8 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.VideoEncoderSettings
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import android.graphics.Bitmap
@@ -182,6 +186,9 @@ class TimelineEditorActivity : ComponentActivity() {
     private lateinit var captionSizeSpinner: Spinner
     private lateinit var captionColorSpinner: Spinner
     private lateinit var transitionSpinner: Spinner
+    private lateinit var exportResolutionSpinner: Spinner
+    private lateinit var exportFrameRateSpinner: Spinner
+    private lateinit var exportBitrateSpinner: Spinner
     private lateinit var originalAudioVolumeSpinner: Spinner
     private lateinit var colorPresetSpinner: Spinner
     private lateinit var outroTitleInput: EditText
@@ -536,6 +543,23 @@ class TimelineEditorActivity : ComponentActivity() {
         root.addView(transitionSpinner)
         root.addView(originalAudioVolumeSpinner)
 
+        root.addView(label("EXPORT QUALITY  /  DEVICE-AWARE OUTPUT", 12f, Color.rgb(105, 183, 255), true))
+        exportResolutionSpinner = spinner(listOf(
+            "Keep source resolution", "480p maximum", "720p maximum",
+            "1080p maximum", "1440p maximum", "2160p / 4K maximum"
+        ))
+        exportFrameRateSpinner = spinner(listOf("Keep source FPS", "30 FPS maximum"))
+        exportBitrateSpinner = spinner(listOf(
+            "Device default bitrate", "4 Mbps", "6 Mbps", "10 Mbps", "16 Mbps"
+        ))
+        root.addView(exportResolutionSpinner)
+        root.addView(exportFrameRateSpinner)
+        root.addView(exportBitrateSpinner)
+        root.addView(label(
+            "Resolution কখনো source-এর চেয়ে বাড়ানো হবে না। Bitrate device codec অনুযায়ী best-effort request।",
+            10f, Color.LTGRAY
+        ))
+
         root.addView(actionButton("▶  PLAY FULL TIMELINE PREVIEW", Color.rgb(48, 91, 143)) {
             previewTimeline()
         })
@@ -809,6 +833,9 @@ class TimelineEditorActivity : ComponentActivity() {
             if (::transitionSpinner.isInitialized) putSpinner("transition", transitionSpinner)
             if (::originalAudioVolumeSpinner.isInitialized) putSpinner("originalAudioVolume", originalAudioVolumeSpinner)
             if (::colorPresetSpinner.isInitialized) putSpinner("colorPreset", colorPresetSpinner)
+            if (::exportResolutionSpinner.isInitialized) putSpinner("exportResolution", exportResolutionSpinner)
+            if (::exportFrameRateSpinner.isInitialized) putSpinner("exportFrameRate", exportFrameRateSpinner)
+            if (::exportBitrateSpinner.isInitialized) putSpinner("exportBitrate", exportBitrateSpinner)
             if (::introTitleInput.isInitialized) data.put("introTitle", introTitleInput.text.toString())
             if (::introSubtitleInput.isInitialized) data.put("introSubtitle", introSubtitleInput.text.toString())
             if (::outroTitleInput.isInitialized) data.put("outroTitle", outroTitleInput.text.toString())
@@ -856,6 +883,9 @@ class TimelineEditorActivity : ComponentActivity() {
             restoreSpinner("transition", transitionSpinner)
             restoreSpinner("originalAudioVolume", originalAudioVolumeSpinner)
             restoreSpinner("colorPreset", colorPresetSpinner)
+            restoreSpinner("exportResolution", exportResolutionSpinner)
+            restoreSpinner("exportFrameRate", exportFrameRateSpinner)
+            restoreSpinner("exportBitrate", exportBitrateSpinner)
             if (data.has("introTitle")) introTitleInput.setText(data.optString("introTitle"))
             if (data.has("introSubtitle")) introSubtitleInput.setText(data.optString("introSubtitle"))
             if (data.has("outroTitle")) outroTitleInput.setText(data.optString("outroTitle"))
@@ -1045,9 +1075,25 @@ class TimelineEditorActivity : ComponentActivity() {
         }
         val composition = Composition.Builder(sequences).build()
         val output = File(cacheDir, "anil_timeline_${System.currentTimeMillis()}.mp4")
-        val transformer = Transformer.Builder(this)
+        val transformerBuilder = Transformer.Builder(this)
             .setVideoMimeType(MimeTypes.VIDEO_H264)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
+        val requestedBitrate = when (exportBitrateSpinner.selectedItemPosition) {
+            1 -> 4_000_000
+            2 -> 6_000_000
+            3 -> 10_000_000
+            4 -> 16_000_000
+            else -> 0
+        }
+        if (requestedBitrate > 0) {
+            val encoderFactory = DefaultEncoderFactory.Builder(this)
+                .setRequestedVideoEncoderSettings(
+                    VideoEncoderSettings.Builder().setBitrate(requestedBitrate).build()
+                )
+                .build()
+            transformerBuilder.setEncoderFactory(encoderFactory)
+        }
+        val transformer = transformerBuilder
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     resetExportUi("Export complete", success = true)
@@ -1093,6 +1139,20 @@ class TimelineEditorActivity : ComponentActivity() {
         }
     }
 
+    private fun sourceShortSide(clip: Clip): Int {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(this, clip.uri)
+            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            if (width > 0 && height > 0) minOf(width, height) else 0
+        } catch (_: Exception) {
+            0
+        } finally {
+            retriever.release()
+        }
+    }
+
     private fun normalizedAudioProcessors(
         additional: List<androidx.media3.common.audio.AudioProcessor> = emptyList()
     ): List<androidx.media3.common.audio.AudioProcessor> {
@@ -1108,6 +1168,22 @@ class TimelineEditorActivity : ComponentActivity() {
     private fun buildEffects(clipIndex: Int, clip: Clip): Effects {
         val video = mutableListOf<androidx.media3.common.Effect>()
         val audio = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
+
+        val shortSide = sourceShortSide(clip)
+        val targetShortSide = when (exportResolutionSpinner.selectedItemPosition) {
+            1 -> 480
+            2 -> 720
+            3 -> 1080
+            4 -> 1440
+            5 -> 2160
+            else -> 0
+        }
+        if (targetShortSide > 0 && shortSide > targetShortSide) {
+            video.add(Presentation.createForShortSide(targetShortSide))
+        }
+        if (exportFrameRateSpinner.selectedItemPosition == 1) {
+            video.add(FrameDropEffect.createDefaultFrameDropEffect(30f))
+        }
         when (rotationSpinner.selectedItemPosition) {
             1 -> video.add(ScaleAndRotateTransformation.Builder().setRotationDegrees(90f).build())
             2 -> video.add(ScaleAndRotateTransformation.Builder().setRotationDegrees(180f).build())
