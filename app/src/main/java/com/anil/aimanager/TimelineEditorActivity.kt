@@ -204,6 +204,8 @@ class TimelineEditorActivity : ComponentActivity() {
     private lateinit var exportBitrateSpinner: Spinner
     private lateinit var originalAudioVolumeSpinner: Spinner
     private lateinit var colorPresetSpinner: Spinner
+    private lateinit var videoEffectSpinner: Spinner
+    private lateinit var videoEffectIntensitySpinner: Spinner
     private lateinit var outroTitleInput: EditText
     private lateinit var outroSubtitleInput: EditText
     private lateinit var captionInput: EditText
@@ -547,6 +549,15 @@ class TimelineEditorActivity : ComponentActivity() {
         root.addView(label("COLOR GRADING PRESET", 11f, Color.rgb(105, 183, 255), true))
         colorPresetSpinner = spinner(listOf("Natural", "Vibrant", "Cinematic", "Black & White", "Soft Color"))
         root.addView(colorPresetSpinner)
+        root.addView(label("VIDEO EFFECTS  /  FILTER LIBRARY", 11f, Color.rgb(105, 183, 255), true))
+        videoEffectSpinner = spinner(listOf(
+            "None", "Warm Sunset", "Cool Blue", "Vintage Film", "Faded Film",
+            "Teal & Orange", "Dreamy Soft", "High Contrast", "Matte", "Golden Hour",
+            "Rose Tint", "Cyber Purple", "Forest Green", "Noir"
+        ))
+        videoEffectIntensitySpinner = spinner(listOf("Effect 25%", "Effect 50%", "Effect 75%", "Effect 100%"), 3)
+        root.addView(videoEffectSpinner)
+        root.addView(videoEffectIntensitySpinner)
 
         root.addView(label("MOTION GRAPHICS  /  ANIMATED INTRO", 12f, Color.rgb(105, 183, 255), true))
         introTitleInput = edit("Intro title (e.g. ANIL GAMING)")
@@ -916,6 +927,8 @@ class TimelineEditorActivity : ComponentActivity() {
             if (::transitionSpinner.isInitialized) putSpinner("transition", transitionSpinner)
             if (::originalAudioVolumeSpinner.isInitialized) putSpinner("originalAudioVolume", originalAudioVolumeSpinner)
             if (::colorPresetSpinner.isInitialized) putSpinner("colorPreset", colorPresetSpinner)
+            if (::videoEffectSpinner.isInitialized) putSpinner("videoEffect", videoEffectSpinner)
+            if (::videoEffectIntensitySpinner.isInitialized) putSpinner("videoEffectIntensity", videoEffectIntensitySpinner)
             if (::exportResolutionSpinner.isInitialized) putSpinner("exportResolution", exportResolutionSpinner)
             if (::exportFrameRateSpinner.isInitialized) putSpinner("exportFrameRate", exportFrameRateSpinner)
             if (::exportBitrateSpinner.isInitialized) putSpinner("exportBitrate", exportBitrateSpinner)
@@ -972,6 +985,8 @@ class TimelineEditorActivity : ComponentActivity() {
             restoreSpinner("transition", transitionSpinner)
             restoreSpinner("originalAudioVolume", originalAudioVolumeSpinner)
             restoreSpinner("colorPreset", colorPresetSpinner)
+            restoreSpinner("videoEffect", videoEffectSpinner)
+            restoreSpinner("videoEffectIntensity", videoEffectIntensitySpinner)
             restoreSpinner("exportResolution", exportResolutionSpinner)
             restoreSpinner("exportFrameRate", exportFrameRateSpinner)
             restoreSpinner("exportBitrate", exportBitrateSpinner)
@@ -1322,6 +1337,30 @@ class TimelineEditorActivity : ComponentActivity() {
             2 -> video.add(HslAdjustment.Builder().adjustSaturation(-14f).adjustLightness(-3f).build())
             3 -> video.add(HslAdjustment.Builder().adjustSaturation(-100f).build())
             4 -> video.add(HslAdjustment.Builder().adjustSaturation(8f).adjustLightness(2f).build())
+        }
+        val effectStrength = (videoEffectIntensitySpinner.selectedItemPosition + 1) / 4f
+        val effect = when (videoEffectSpinner.selectedItemPosition) {
+            1 -> Triple(12f, 9f, 3f)       // warm sunset
+            2 -> Triple(-18f, -8f, -2f)   // cool blue
+            3 -> Triple(28f, -22f, -4f)   // vintage film
+            4 -> Triple(0f, -28f, 5f)     // faded film
+            5 -> Triple(-24f, 16f, -2f)   // teal/orange-inspired grade
+            6 -> Triple(0f, -12f, 8f)     // dreamy soft color
+            7 -> Triple(0f, 18f, -3f)     // high contrast color grade
+            8 -> Triple(0f, -20f, 4f)     // matte
+            9 -> Triple(18f, 12f, 4f)     // golden hour
+            10 -> Triple(340f, -4f, 1f)   // rose tint
+            11 -> Triple(265f, 12f, -2f)  // cyber purple
+            12 -> Triple(105f, 8f, 1f)    // forest green
+            13 -> Triple(0f, -100f, -2f) // noir
+            else -> null
+        }
+        effect?.let { (hue, saturation, lightness) ->
+            video.add(HslAdjustment.Builder()
+                .adjustHue(hue * effectStrength)
+                .adjustSaturation(saturation * effectStrength)
+                .adjustLightness(lightness * effectStrength)
+                .build())
         }
         val overlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
         val caption = captionInput.text.toString().trim()
