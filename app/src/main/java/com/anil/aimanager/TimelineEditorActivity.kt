@@ -1,6 +1,7 @@
 package com.anil.aimanager
 
 import android.content.ContentValues
+import android.content.ClipData
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -469,6 +470,21 @@ class TimelineEditorActivity : ComponentActivity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { rightMargin = 7 }
                 setOnClickListener { previewClip(index) }
+                setOnLongClickListener { dragged ->
+                    val dragData = ClipData.newPlainText("timeline-clip", index.toString())
+                    dragged.startDragAndDrop(dragData, View.DragShadowBuilder(dragged), index, 0)
+                }
+                setOnDragListener { _, event ->
+                    when (event.action) {
+                        android.view.DragEvent.ACTION_DRAG_STARTED -> event.localState is Int
+                        android.view.DragEvent.ACTION_DROP -> {
+                            val from = event.localState as? Int
+                            if (from != null && from != index) moveClip(from, index)
+                            true
+                        }
+                        else -> true
+                    }
+                }
             }
             val frame = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
@@ -693,7 +709,7 @@ class TimelineEditorActivity : ComponentActivity() {
         }
         val startField = edit("Start seconds").apply { setText(seconds(clip.startMs)) }
         val endField = edit("End seconds").apply { setText(seconds(clip.endMs)) }
-        panel.addView(label("Start ও End সময় সেকেন্ডে দিন", 13f, Color.DKGRAY))
+        panel.addView(label("সময় সেকেন্ডে দিন (যেমন 12.345) অথবা mm:ss.mmm", 13f, Color.DKGRAY))
         panel.addView(startField)
         panel.addView(endField)
         AlertDialog.Builder(this)
@@ -701,16 +717,16 @@ class TimelineEditorActivity : ComponentActivity() {
             .setView(panel)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Apply") { _, _ ->
-                val start = (startField.text.toString().toLongOrNull() ?: 0L) * 1000L
-                val end = (endField.text.toString().toLongOrNull() ?: seconds(clip.durationMs).toLong()) * 1000L
-                if (start < 0L || end > clip.durationMs || end <= start) {
-                    setStatus("Trim range ভুল। 0 থেকে ${seconds(clip.durationMs)} সেকেন্ডের মধ্যে দিন।")
+                val start = TimelineTime.parseMillis(startField.text.toString())
+                val end = TimelineTime.parseMillis(endField.text.toString())
+                if (start == null || end == null || start < 0L || end > clip.durationMs || end <= start) {
+                    setStatus("Trim range ভুল। 0 থেকে ${seconds(clip.durationMs)} সেকেন্ডের মধ্যে সময় দিন।")
                 } else {
                     recordHistory()
                     clip.startMs = start
                     clip.endMs = end
                     refreshTimeline()
-                    setStatus("Trim range update হয়েছে।")
+                    setStatus("Trim range update হয়েছে: ${TimelineTime.formatMillis(start)}s – ${TimelineTime.formatMillis(end)}s")
                 }
             }
             .show()
@@ -1097,7 +1113,7 @@ class TimelineEditorActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun seconds(ms: Long): String = (ms / 1000L).toString()
+    private fun seconds(ms: Long): String = TimelineTime.formatMillis(ms)
 
     private fun spinner(items: List<String>, selected: Int = 0): Spinner =
         Spinner(this).apply {
