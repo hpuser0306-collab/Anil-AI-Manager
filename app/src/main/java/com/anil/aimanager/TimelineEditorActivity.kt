@@ -60,6 +60,8 @@ import androidx.media3.transformer.VideoEncoderSettings
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.RectF
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -158,6 +160,17 @@ class TimelineEditorActivity : ComponentActivity() {
     )
     private val audioTracks = mutableListOf<AudioTrack>()
     private val subtitleCues = mutableListOf<SubtitleCue>()
+    private var overlayImageUri: Uri? = null
+    private var overlayImageBitmap: Bitmap? = null
+    private var overlayImageStartMs: Long = 0L
+    private var overlayImageEndMs: Long = -1L
+    private val transientOverlayBitmaps = mutableListOf<Bitmap>()
+    private lateinit var overlayImageStatus: TextView
+    private lateinit var overlayImageStartInput: EditText
+    private lateinit var overlayImageEndInput: EditText
+    private lateinit var overlayImagePositionSpinner: Spinner
+    private lateinit var overlayImageSizeSpinner: Spinner
+    private lateinit var overlayImageOpacitySpinner: Spinner
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var clipList: LinearLayout
     private lateinit var timelineStrip: LinearLayout
@@ -239,6 +252,37 @@ class TimelineEditorActivity : ComponentActivity() {
                         else "${cues.size}টি timed subtitle cue import হয়েছে। Export-এ sync হবে।")
                 }.onFailure { error ->
                     setStatus("SRT import failed: ${error.message ?: "file format ভুল"}")
+                }
+            }
+        }
+    }
+
+    private val imageOverlayPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        try {
+            contentResolver.takePersistableUriPermission(
+                uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: Exception) { }
+        setStatus("Image overlay import হচ্ছে...")
+        worker.execute {
+            val loaded = runCatching { decodeOverlayImage(uri) }
+            runOnUiThread {
+                loaded.onSuccess { bitmap ->
+                    overlayImageBitmap?.recycle()
+                    overlayImageBitmap = bitmap
+                    overlayImageUri = uri
+                    overlayImageStartMs = 0L
+                    overlayImageEndMs = -1L
+                    overlayImageStartInput.setText("0")
+                    overlayImageEndInput.setText("")
+                    overlayImageStatus.text = "Image layer ready: " + displayName(uri)
+                    persistProjectSettings()
+                    setStatus("Image overlay যোগ হয়েছে। Position, size ও সময় নির্ধারণ করুন।")
+                }.onFailure { error ->
+                    setStatus("Image overlay import failed: " + (error.message ?: "unsupported image"))
                 }
             }
         }
@@ -532,6 +576,29 @@ class TimelineEditorActivity : ComponentActivity() {
         root.addView(captionSizeSpinner)
         root.addView(captionColorSpinner)
         root.addView(watermarkInput)
+
+        root.addView(label("IMAGE OVERLAY  /  TIMED PICTURE LAYER", 12f, Color.rgb(105, 183, 255), true))
+        overlayImageStatus = label("কোনো image overlay যোগ করা হয়নি।", 11f, Color.LTGRAY)
+        root.addView(overlayImageStatus)
+        root.addView(actionButton("＋  IMPORT IMAGE OVERLAY", Color.rgb(64, 92, 145)) {
+            imageOverlayPicker.launch(arrayOf("image/*"))
+        })
+        overlayImageStartInput = edit("Image start time (seconds, default 0)").apply { setText("0") }
+        overlayImageEndInput = edit("Image end time (blank = full timeline)")
+        overlayImagePositionSpinner = spinner(listOf(
+            "Top left", "Top right", "Bottom left", "Bottom right", "Center"
+        ), 1)
+        overlayImageSizeSpinner = spinner(listOf("Small", "Medium", "Large"), 1)
+        overlayImageOpacitySpinner = spinner(listOf("40% opacity", "60% opacity", "80% opacity", "100% opacity"), 3)
+        root.addView(overlayImageStartInput)
+        root.addView(overlayImageEndInput)
+        root.addView(overlayImagePositionSpinner)
+        root.addView(overlayImageSizeSpinner)
+        root.addView(overlayImageOpacitySpinner)
+        root.addView(actionButton("APPLY IMAGE LAYER TIMING", Color.rgb(64, 92, 145)) {
+            applyImageOverlayTiming()
+        })
+
         root.addView(label("TRANSITIONS  /  AUDIO MIX", 12f, Color.rgb(105, 183, 255), true))
         transitionSpinner = spinner(listOf(
             "No fade",
@@ -850,6 +917,12 @@ class TimelineEditorActivity : ComponentActivity() {
                     .put("text", cue.text))
             }
             data.put("subtitleCues", subtitles)
+            data.put("imageOverlayUri", overlayImageUri?.toString() ?: "")
+            data.put("imageOverlayStartMs", overlayImageStartMs)
+            data.put("imageOverlayEndMs", overlayImageEndMs)
+            if (::overlayImagePositionSpinner.isInitialized) putSpinner("imageOverlayPosition", overlayImagePositionSpinner)
+            if (::overlayImageSizeSpinner.isInitialized) putSpinner("imageOverlaySize", overlayImageSizeSpinner)
+            if (::overlayImageOpacitySpinner.isInitialized) putSpinner("imageOverlayOpacity", overlayImageOpacitySpinner)
             val tracks = org.json.JSONArray()
             audioTracks.forEach { track ->
                 tracks.put(org.json.JSONObject()
@@ -886,6 +959,9 @@ class TimelineEditorActivity : ComponentActivity() {
             restoreSpinner("exportResolution", exportResolutionSpinner)
             restoreSpinner("exportFrameRate", exportFrameRateSpinner)
             restoreSpinner("exportBitrate", exportBitrateSpinner)
+            restoreSpinner("imageOverlayPosition", overlayImagePositionSpinner)
+            restoreSpinner("imageOverlaySize", overlayImageSizeSpinner)
+            restoreSpinner("imageOverlayOpacity", overlayImageOpacitySpinner)
             if (data.has("introTitle")) introTitleInput.setText(data.optString("introTitle"))
             if (data.has("introSubtitle")) introSubtitleInput.setText(data.optString("introSubtitle"))
             if (data.has("outroTitle")) outroTitleInput.setText(data.optString("outroTitle"))
@@ -902,6 +978,27 @@ class TimelineEditorActivity : ComponentActivity() {
                     val text = cue.optString("text", "").trim()
                     if (start >= 0L && end > start && text.isNotBlank()) {
                         subtitleCues.add(SubtitleCue(start, end, text.take(500)))
+                    }
+                }
+            }
+            overlayImageStartMs = data.optLong("imageOverlayStartMs", 0L).coerceAtLeast(0L)
+            overlayImageEndMs = data.optLong("imageOverlayEndMs", -1L)
+            val imageUriText = data.optString("imageOverlayUri", "")
+            if (imageUriText.isNotBlank()) {
+                overlayImageUri = Uri.parse(imageUriText)
+                overlayImageStartInput.setText(seconds(overlayImageStartMs))
+                overlayImageEndInput.setText(if (overlayImageEndMs < 0L) "" else seconds(overlayImageEndMs))
+                val savedImageUri = overlayImageUri
+                worker.execute {
+                    val decoded = runCatching { decodeOverlayImage(savedImageUri ?: error("Image URI missing")) }
+                    runOnUiThread {
+                        decoded.onSuccess { bitmap ->
+                            overlayImageBitmap?.recycle()
+                            overlayImageBitmap = bitmap
+                            overlayImageStatus.text = "Restored image layer: " + displayName(savedImageUri!!)
+                        }.onFailure {
+                            overlayImageStatus.text = "Saved image unavailable. Re-import the image."
+                        }
                     }
                 }
             }
@@ -1002,6 +1099,8 @@ class TimelineEditorActivity : ComponentActivity() {
         mainHandler.removeCallbacks(exportProgressTicker)
         activeTransformer = null
         exporting = false
+        transientOverlayBitmaps.forEach { bitmap -> if (!bitmap.isRecycled) bitmap.recycle() }
+        transientOverlayBitmaps.clear()
         runOnUiThread {
             if (::cancelExportButton.isInitialized) {
                 cancelExportButton.visibility = View.GONE
@@ -1253,6 +1352,28 @@ class TimelineEditorActivity : ComponentActivity() {
             }
         }
 
+        val imageLayer = overlayImageBitmap
+        if (imageLayer != null) {
+            val timelineStartMs = overlayImageStartMs.coerceIn(0L, totalTimelineDurationMs())
+            val timelineEndMs = if (overlayImageEndMs < 0L) totalTimelineDurationMs()
+                else overlayImageEndMs.coerceIn(0L, totalTimelineDurationMs())
+            val visibleStartMs = maxOf(timelineStartMs, timelineClipStartMs)
+            val visibleEndMs = minOf(timelineEndMs, timelineClipEndMs)
+            if (visibleEndMs > visibleStartMs) {
+                val localStartUs = (visibleStartMs - timelineClipStartMs) * 1_000L
+                val localEndUs = (visibleEndMs - timelineClipStartMs) * 1_000L
+                val frameBitmap = imageOverlayFrame(imageLayer)
+                transientOverlayBitmaps.add(frameBitmap)
+                overlays.add(AnimatedBitmapOverlay(
+                    frameBitmap,
+                    alphaAt = { timeUs -> if (timeUs in localStartUs..localEndUs) 1f else 0f },
+                    scaleAt = { 1f },
+                    anchorX = 0f,
+                    anchorY = 0f
+                ))
+            }
+        }
+
         val watermark = watermarkInput.text.toString().trim()
         if (watermark.isNotBlank()) {
             overlays.add(BitmapOverlay.createStaticBitmapOverlay(watermarkOverlay(watermark)))
@@ -1361,6 +1482,85 @@ class TimelineEditorActivity : ComponentActivity() {
             video.add(effects.second)
         }
         return Effects(normalizedAudioProcessors(audio), video)
+    }
+
+    private fun decodeOverlayImage(uri: Uri): Bitmap {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val boundsStream = contentResolver.openInputStream(uri) ?: error("Image file পড়া যায়নি")
+        boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Unsupported image file" }
+        var sample = 1
+        while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > 1_600) sample *= 2
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, options)
+        } ?: error("Image decode করা যায়নি")
+        val scale = minOf(1f, 1_200f / maxOf(decoded.width, decoded.height).toFloat())
+        if (scale >= 1f) return decoded
+        return Bitmap.createScaledBitmap(
+            decoded, (decoded.width * scale).toInt().coerceAtLeast(1),
+            (decoded.height * scale).toInt().coerceAtLeast(1), true
+        ).also { decoded.recycle() }
+    }
+
+    private fun imageOverlayFrame(source: Bitmap): Bitmap {
+        val frame = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(frame)
+        val maxDimension = when (overlayImageSizeSpinner.selectedItemPosition) {
+            0 -> 210f
+            2 -> 480f
+            else -> 330f
+        }
+        val ratio = minOf(
+            maxDimension / source.width.toFloat(),
+            maxDimension / source.height.toFloat()
+        ).coerceAtMost(1f)
+        val width = source.width * ratio
+        val height = source.height * ratio
+        val margin = 42f
+        val x = when (overlayImagePositionSpinner.selectedItemPosition) {
+            0, 2 -> margin
+            1, 3 -> 1280f - width - margin
+            else -> (1280f - width) / 2f
+        }
+        val y = when (overlayImagePositionSpinner.selectedItemPosition) {
+            0, 1 -> margin
+            2, 3 -> 720f - height - margin
+            else -> (720f - height) / 2f
+        }
+        val alpha = listOf(102, 153, 204, 255)
+            .getOrElse(overlayImageOpacitySpinner.selectedItemPosition) { 255 }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { this.alpha = alpha }
+        canvas.drawBitmap(source, null, RectF(x, y, x + width, y + height), paint)
+        return frame
+    }
+
+    private fun applyImageOverlayTiming() {
+        if (overlayImageBitmap == null) {
+            setStatus("আগে একটি image overlay import করুন।")
+            return
+        }
+        val total = totalTimelineDurationMs()
+        if (total <= 0L) {
+            setStatus("Image layer timing দেওয়ার আগে video clip যোগ করুন।")
+            return
+        }
+        val start = TimelineTime.parseMillis(overlayImageStartInput.text.toString()) ?: 0L
+        val endText = overlayImageEndInput.text.toString().trim()
+        val end = if (endText.isBlank()) total else TimelineTime.parseMillis(endText)
+        if (start < 0L || end == null || end <= start || end > total) {
+            setStatus("Image layer time ভুল। 0 থেকে " + seconds(total) + " সেকেন্ডের মধ্যে start/end দিন।")
+            return
+        }
+        overlayImageStartMs = start
+        overlayImageEndMs = if (endText.isBlank()) -1L else end
+        persistProjectSettings()
+        overlayImageStatus.text = "Image layer • " + seconds(start) + "s → " +
+            if (overlayImageEndMs < 0L) "timeline end" else seconds(end) + "s"
+        setStatus("Image layer timing apply হয়েছে।")
     }
 
     private fun subtitleBaselineY(): Float = when (captionPositionSpinner.selectedItemPosition) {
@@ -1628,6 +1828,8 @@ class TimelineEditorActivity : ComponentActivity() {
         if (::playerView.isInitialized) playerView.player = null
         player?.release()
         player = null
+        overlayImageBitmap?.recycle()
+        overlayImageBitmap = null
         if (::projectStore.isInitialized) projectStore.close()
         worker.shutdown()
         super.onDestroy()
