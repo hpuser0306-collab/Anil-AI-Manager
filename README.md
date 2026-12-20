@@ -30,11 +30,15 @@ Native Android app (Kotlin), package: `com.anil.aimanager`.
 ## Important limits
 
 - Gemini video analysis depends on model availability, video format/size, quotas and network conditions.
-- The dedicated Timeline Editor now supports multiple sequential video clips, per-clip trim/reorder/preview, project-wide aspect ratio, rotation, speed, brightness, contrast, caption/watermark overlays and MP4 export. It is a first timeline milestone, not yet a complete desktop-class multi-track NLE: independent overlay/audio tracks, beat-sync, motion tracking, keyframes, timed animated captions, stabilization, chroma key and advanced color grading remain unimplemented.
+- The Timeline Editor supports ordered video clips, trim/split/duplicate/reorder, whole-sequence preview and seek, multiple audio-only export sequences with per-track gain, PCM waveform previews for supported audio formats, captions/watermarks, basic color/effect controls and MP4 export. It remains an incremental mobile editor, not a complete desktop-class NLE.
+- Audio waveform decoding is limited to the first two minutes per selected track and depends on the device codec. Music tracks are mixed during export; they are not yet audible in the timeline preview.
+- Trim values are stored in milliseconds. This is finer than whole-second trimming but is not guaranteed frame-accurate on every source frame rate.
+- Export progress and cancel controls are available, but background rendering that survives process death, queue/recovery, keyframe animation, motion tracking, smart subject reframing, beat detection, automatic dialogue ducking, stabilization, chroma key and advanced masks remain incomplete.
 - Shorts selection preserves source framing; subject-aware reframing is not implemented.
 - Search ranking, views and virality cannot be guaranteed by metadata.
 - YouTube upload only occurs after the user presses Upload. Privacy defaults to Private.
 - CI build success verifies compilation and APK packaging, not real-device QA.
+- The visible creator workflow exports the finished MP4 for manual publishing; it does not promise upload automation or search-ranking results.
 
 ## Build
 
@@ -168,3 +172,18 @@ This build is a creator/client editing app foundation, not yet a finished Play S
 - The new full-timeline preview currently previews the video playlist and source clip audio; separate music tracks are mixed during export, not live-previewed yet.
 - This release still does not implement waveform extraction, drag-and-drop track editing, keyframe animation, motion tracking, subject-aware reframing, beat detection, stabilization, chroma key or persistent background export jobs. Those require further implementation and device QA.
 - Incremented Android versionCode to 24 and versionName to 0.17.0.
+
+## v0.18.0 — Multi-track audio and professional timeline controls
+
+- Added an audio-only PCM waveform analyzer using Android media decoding, with a waveform view for each selected audio track. Analysis runs on a background executor and is capped at two minutes per track.
+- Added multiple independent audio-only Media3 sequences, individual gain controls, per-project audio source persistence and export-time looping.
+- Normalizes audio processing to 16-bit PCM stereo before composition to improve compatibility across mixed audio sources.
+- Added a full ordered video playlist preview with a timeline playhead, position/time display and cross-clip seeking.
+- Added drag-and-drop clip reordering and millisecond/timecode trim input.
+- Added export progress polling and an export-cancel control.
+- Added local settings recovery for aspect, transform, speed, color, captions, intro/outro text, watermark and audio tracks.
+- Fixed repeated source URI persistence for split/duplicated clips and added a legacy SQLite schema migration test.
+- Added timecode parsing tests and retained the project persistence regression tests.
+- Build CI runs unit tests, packages the debug APK and verifies the APK output.
+- Version: versionCode 25 / versionName 0.18.0.
+- Remaining major work: persistent background/foreground export jobs and recovery, audio-track live preview, full independent video/overlay/text tracks, keyframes, transitions, speech/audio ducking, beat detection, subject tracking/reframing, stabilization, chroma key/masks, render profile controls, accessibility and Motorola G85 real-device performance/thermal testing. This is not yet a Play Store-ready production release.
