@@ -140,7 +140,13 @@ class TimelineEditorActivity : ComponentActivity() {
     private lateinit var projectStore: ProjectStore
     private lateinit var projectId: String
     private var projectTitle: String = "Untitled project"
-    private data class AudioTrack(val uri: Uri, val name: String, var gainIndex: Int = 1)
+    private data class AudioTrack(
+        val uri: Uri,
+        val name: String,
+        var gainIndex: Int = 1,
+        var waveform: FloatArray = FloatArray(0),
+        var analyzing: Boolean = false
+    )
     private val audioTracks = mutableListOf<AudioTrack>()
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var clipList: LinearLayout
@@ -201,6 +207,7 @@ class TimelineEditorActivity : ComponentActivity() {
     ) { selected ->
         if (selected.isNullOrEmpty()) return@registerForActivityResult
         var added = 0
+        val newTracks = mutableListOf<AudioTrack>()
         selected.distinct().forEach { uri ->
             try {
                 contentResolver.takePersistableUriPermission(
@@ -208,11 +215,14 @@ class TimelineEditorActivity : ComponentActivity() {
                 )
             } catch (_: Exception) { }
             if (audioTracks.none { it.uri == uri }) {
-                audioTracks.add(AudioTrack(uri, displayName(uri)))
+                val track = AudioTrack(uri, displayName(uri), analyzing = true)
+                audioTracks.add(track)
+                newTracks.add(track)
                 added++
             }
         }
         refreshAudioTracks()
+        analyzeAudioWaveforms(newTracks)
         persistProjectSettings()
         setStatus(if (added == 0) "এই audio track আগে থেকেই আছে।"
             else "${added}টি audio track যোগ হয়েছে। প্রতিটি track-এর volume আলাদা নিয়ন্ত্রণ করুন।")
@@ -679,6 +689,15 @@ class TimelineEditorActivity : ComponentActivity() {
                 ).apply { bottomMargin = 7 }
             }
             row.addView(label("${index + 1}. ${track.name}", 12f, Color.WHITE, true))
+            val waveform = AudioWaveformView(this).apply {
+                amplitudes = track.waveform
+                analyzing = track.analyzing
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    (resources.displayMetrics.density * 54).toInt()
+                )
+            }
+            row.addView(waveform)
             val controls = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -705,6 +724,28 @@ class TimelineEditorActivity : ComponentActivity() {
             ).apply { leftMargin = 8 })
             row.addView(controls)
             audioTrackList.addView(row)
+        }
+    }
+
+    private fun analyzeAudioWaveforms(tracks: List<AudioTrack>) {
+        val pending = tracks.filter { it.waveform.isEmpty() && !it.analyzing }
+        if (pending.isEmpty()) return
+        pending.forEach { it.analyzing = true }
+        refreshAudioTracks()
+        worker.execute {
+            val decoded = pending.map { track ->
+                track to AudioWaveformAnalyzer.analyze(this, track.uri)
+            }
+            runOnUiThread {
+                decoded.forEach { (track, waveform) ->
+                    if (audioTracks.contains(track)) {
+                        track.waveform = waveform
+                        track.analyzing = false
+                    }
+                }
+                refreshAudioTracks()
+                persistProjectSettings()
+            }
         }
     }
 
@@ -777,9 +818,10 @@ class TimelineEditorActivity : ComponentActivity() {
                 val uriText = item.optString("uri")
                 if (uriText.isBlank()) continue
                 audioTracks.add(AudioTrack(Uri.parse(uriText), item.optString("name", "Audio track"),
-                    item.optInt("gain", 1).coerceIn(0, 7)))
+                    item.optInt("gain", 1).coerceIn(0, 7), analyzing = true))
             }
             refreshAudioTracks()
+            analyzeAudioWaveforms(audioTracks.toList())
         }.onFailure { setStatus("Saved editor settings restore হয়নি: " + (it.message ?: "settings error")) }
     }
 
